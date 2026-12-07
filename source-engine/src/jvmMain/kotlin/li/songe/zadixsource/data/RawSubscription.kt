@@ -124,16 +124,34 @@ data class RawSubscription(
 
 
     data class Position(
-        val left: String?, val top: String?, val right: String?, val bottom: String?
+        val left: String?, val top: String?, val right: String?, val bottom: String?,
+        val x: String? = null, val y: String? = null,
     ) {
         private val leftExp by lazy { getExpression(left) }
         private val topExp by lazy { getExpression(top) }
         private val rightExp by lazy { getExpression(right) }
         private val bottomExp by lazy { getExpression(bottom) }
+        private val xExp by lazy { getExpression(x) }
+        private val yExp by lazy { getExpression(y) }
 
-        val isValid by lazy {
-            ((leftExp != null && (topExp != null || bottomExp != null)) || (rightExp != null && (topExp != null || bottomExp != null)))
+        private val horizontal by lazy {
+            when {
+                leftExp != null -> "left"
+                rightExp != null -> "right"
+                xExp != null -> "x"
+                else -> null
+            }
         }
+        private val vertical by lazy {
+            when {
+                topExp != null -> "top"
+                bottomExp != null -> "bottom"
+                yExp != null -> "y"
+                else -> null
+            }
+        }
+
+        val isValid by lazy { horizontal != null && vertical != null }
 
         /**
          * return (x, y)
@@ -141,37 +159,74 @@ data class RawSubscription(
         fun calc(rect: Rect): Pair<Float, Float>? {
             if (!isValid) return null
             arrayOf(
-                leftExp, topExp, rightExp, bottomExp
+                leftExp, topExp, rightExp, bottomExp, xExp, yExp
             ).forEach { exp ->
                 if (exp != null) {
                     setVariables(exp, rect)
                 }
             }
             try {
-                if (leftExp != null) {
-                    if (topExp != null) {
-                        return (rect.left + leftExp!!.evaluate()
-                            .toFloat()) to (rect.top + topExp!!.evaluate().toFloat())
-                    }
-                    if (bottomExp != null) {
-                        return (rect.left + leftExp!!.evaluate()
-                            .toFloat()) to (rect.bottom - bottomExp!!.evaluate().toFloat())
-                    }
-                } else if (rightExp != null) {
-                    if (topExp != null) {
-                        return (rect.right - rightExp!!.evaluate()
-                            .toFloat()) to (rect.top + topExp!!.evaluate().toFloat())
-                    }
-                    if (bottomExp != null) {
-                        return (rect.right - rightExp!!.evaluate()
-                            .toFloat()) to (rect.bottom - bottomExp!!.evaluate().toFloat())
-                    }
+                val xValue = when (horizontal) {
+                    "left" -> rect.left + leftExp!!.evaluate().toFloat()
+                    "right" -> rect.right - rightExp!!.evaluate().toFloat()
+                    "x" -> xExp!!.evaluate().toFloat()
+                    else -> return null
                 }
+                val yValue = when (vertical) {
+                    "top" -> rect.top + topExp!!.evaluate().toFloat()
+                    "bottom" -> rect.bottom - bottomExp!!.evaluate().toFloat()
+                    "y" -> yExp!!.evaluate().toFloat()
+                    else -> return null
+                }
+                return xValue to yValue
             } catch (e: Exception) {
                 // 可能存在 1/0 导致错误
                 e.printStackTrace()
             }
             return null
+        }
+    }
+
+    data class SwipeArg(
+        val start: Position,
+        val end: Position?,
+        val duration: Long,
+    ) {
+        val isValid: Boolean
+            get() = start.isValid && (end == null || end.isValid) && duration in 1..60_000L
+    }
+
+    data class IntegerMatcher(
+        val minimum: Long?,
+        val maximum: Long?,
+        val include: List<Long>?,
+        val exclude: List<Long>?,
+    ) {
+        fun match(value: Long?): Boolean {
+            if (value == null) return false
+            if (exclude?.contains(value) == true) return false
+            if (include?.contains(value) == false) return false
+            if (minimum != null && value < minimum) return false
+            if (maximum != null && value > maximum) return false
+            return true
+        }
+    }
+
+    data class StringMatcher(
+        val pattern: String?,
+        val include: List<String>?,
+        val exclude: List<String>?,
+    ) {
+        private val compiledPattern by lazy {
+            pattern?.let { value -> runCatching { Regex(value) } }
+        }
+
+        fun match(value: String?): Boolean {
+            if (value == null) return false
+            if (exclude?.contains(value) == true) return false
+            if (include?.contains(value) == false) return false
+            val compiled = compiledPattern ?: return true
+            return compiled.getOrNull()?.matches(value) == true
         }
     }
 
@@ -203,10 +258,11 @@ data class RawSubscription(
         val preKeys: List<Int>?
         val action: String?
         val position: Position?
+        val swipeArg: SwipeArg?
         val matches: List<String>?
         val excludeMatches: List<String>?
         val anyMatches: List<String>?
-        val unsupportedActionFields: Boolean
+        val excludeAllMatches: List<String>?
     }
 
 
@@ -228,10 +284,8 @@ data class RawSubscription(
         val activityIds: List<String>?
         val excludeActivityIds: List<String>?
 
-        val versionNames: List<String>?
-        val excludeVersionNames: List<String>?
-        val versionCodes: List<Long>?
-        val excludeVersionCodes: List<Long>?
+        val versionCode: IntegerMatcher?
+        val versionName: StringMatcher?
     }
 
     sealed interface RawGlobalRuleProps {
@@ -247,10 +301,8 @@ data class RawSubscription(
         val enable: Boolean?,
         override val activityIds: List<String>?,
         override val excludeActivityIds: List<String>?,
-        override val versionNames: List<String>?,
-        override val excludeVersionNames: List<String>?,
-        override val versionCodes: List<Long>?,
-        override val excludeVersionCodes: List<Long>?,
+        override val versionCode: IntegerMatcher?,
+        override val versionName: StringMatcher?,
     ) : RawAppRuleProps
 
 
@@ -323,10 +375,11 @@ data class RawSubscription(
         override val preKeys: List<Int>?,
         override val action: String?,
         override val position: Position?,
+        override val swipeArg: SwipeArg?,
         override val matches: List<String>?,
         override val excludeMatches: List<String>?,
         override val anyMatches: List<String>?,
-        override val unsupportedActionFields: Boolean,
+        override val excludeAllMatches: List<String>?,
         override val matchAnyApp: Boolean?,
         override val matchSystemApp: Boolean?,
         override val matchLauncher: Boolean?,
@@ -360,10 +413,8 @@ data class RawSubscription(
         override val activityIds: List<String>?,
         override val excludeActivityIds: List<String>?,
         override val rules: List<RawAppRule>,
-        override val versionNames: List<String>?,
-        override val excludeVersionNames: List<String>?,
-        override val versionCodes: List<Long>?,
-        override val excludeVersionCodes: List<Long>?,
+        override val versionCode: IntegerMatcher?,
+        override val versionName: StringMatcher?,
     ) : RawGroupProps, RawAppRuleProps {
         override val cacheMap by lazy { HashMap<String, Selector?>() }
         override val errorDesc by lazy { getErrorDesc() }
@@ -381,10 +432,11 @@ data class RawSubscription(
         override val preKeys: List<Int>?,
         override val action: String?,
         override val position: Position?,
+        override val swipeArg: SwipeArg?,
         override val matches: List<String>?,
         override val excludeMatches: List<String>?,
         override val anyMatches: List<String>?,
-        override val unsupportedActionFields: Boolean,
+        override val excludeAllMatches: List<String>?,
 
         override val actionCdKey: Int?,
         override val actionMaximumKey: Int?,
@@ -408,24 +460,29 @@ data class RawSubscription(
         override val activityIds: List<String>?,
         override val excludeActivityIds: List<String>?,
 
-        override val versionNames: List<String>?,
-        override val excludeVersionNames: List<String>?,
-        override val versionCodes: List<Long>?,
-        override val excludeVersionCodes: List<Long>?,
+        override val versionCode: IntegerMatcher?,
+        override val versionName: StringMatcher?,
     ) : RawRuleProps, RawAppRuleProps
 
     companion object {
-        private val openingActions = setOf("click", "clickNode", "clickCenter")
-
-        private fun unsupportedActionFields(rule: JsonObject): Boolean =
-            rule.containsKey("swipeArg") || rule.containsKey("excludeAllMatches")
+        private val supportedActions = setOf(
+            "click", "clickNode", "clickCenter",
+            "longClick", "longClickNode", "longClickCenter",
+            "back", "none", "swipe",
+        )
 
         private fun RawGroupProps.getErrorDesc(): String? {
-            if (rules.any { it.unsupportedActionFields || (it.action != null && it.action !in openingActions) }) {
-                return "不支持的规则动作或条件"
+            if (rules.any { it.action != null && it.action !in supportedActions }) {
+                return "不支持的规则动作"
+            }
+            if (rules.any { it.action == "swipe" && it.swipeArg?.isValid != true }) {
+                return "滑动规则缺少有效的滑动参数"
+            }
+            if (rules.any { it.swipeArg?.isValid == false }) {
+                return "非法滑动位置"
             }
             val allSelectorStrings = rules.map { r ->
-                listOfNotNull(r.matches, r.excludeMatches, r.anyMatches).flatten()
+                listOfNotNull(r.matches, r.excludeMatches, r.anyMatches, r.excludeAllMatches).flatten()
             }.flatten()
 
             val allSelector = allSelectorStrings.map { s ->
@@ -499,8 +556,8 @@ data class RawSubscription(
             }
         }
 
-        private fun getPosition(jsonObject: JsonObject? = null): Position? {
-            return when (val element = jsonObject?.get("position")) {
+        private fun readPosition(element: JsonElement?): Position? {
+            return when (element) {
                 JsonNull, null -> null
                 is JsonObject -> {
                     Position(
@@ -508,11 +565,73 @@ data class RawSubscription(
                         bottom = element["bottom"]?.jsonPrimitive?.content,
                         top = element["top"]?.jsonPrimitive?.content,
                         right = element["right"]?.jsonPrimitive?.content,
+                        x = element["x"]?.jsonPrimitive?.content,
+                        y = element["y"]?.jsonPrimitive?.content,
                     )
                 }
 
                 else -> null
             }
+        }
+
+        private fun getPosition(jsonObject: JsonObject? = null): Position? =
+            readPosition(jsonObject?.get("position"))
+
+        private fun getSwipeArg(jsonObject: JsonObject? = null): SwipeArg? {
+            val element = jsonObject?.get("swipeArg")
+            if (element == null || element == JsonNull) return null
+            if (element !is JsonObject) return null
+            val start = readPosition(element["start"]) ?: return null
+            val end = readPosition(element["end"])
+            val duration = getLong(element, "duration") ?: return null
+            return SwipeArg(start, end, duration)
+        }
+
+        private fun readIntegerMatcher(jsonObject: JsonObject?, key: String): IntegerMatcher? {
+            return when (val element = jsonObject?.get(key)) {
+                JsonNull, null -> null
+                is JsonObject -> IntegerMatcher(
+                    minimum = getLong(element, "minimum"),
+                    maximum = getLong(element, "maximum"),
+                    include = getLongIArray(element, "include"),
+                    exclude = getLongIArray(element, "exclude"),
+                )
+
+                else -> error("Element $key is not an object")
+            }
+        }
+
+        private fun readStringMatcher(jsonObject: JsonObject?, key: String): StringMatcher? {
+            return when (val element = jsonObject?.get(key)) {
+                JsonNull, null -> null
+                is JsonObject -> StringMatcher(
+                    pattern = getString(element, "pattern"),
+                    include = getStringIArray(element, "include"),
+                    exclude = getStringIArray(element, "exclude"),
+                )
+
+                else -> error("Element $key is not an object")
+            }
+        }
+
+        private fun getCompatVersionCode(jsonObject: JsonObject?): IntegerMatcher? {
+            readIntegerMatcher(jsonObject, "versionCode")?.let { return it }
+            val include = getLongIArray(jsonObject, "versionCodes")
+            val exclude = getLongIArray(jsonObject, "excludeVersionCodes")
+            if (include != null || exclude != null) {
+                return IntegerMatcher(null, null, include, exclude)
+            }
+            return null
+        }
+
+        private fun getCompatVersionName(jsonObject: JsonObject?): StringMatcher? {
+            readStringMatcher(jsonObject, "versionName")?.let { return it }
+            val include = getStringIArray(jsonObject, "versionNames")
+            val exclude = getStringIArray(jsonObject, "excludeVersionNames")
+            if (include != null || exclude != null) {
+                return StringMatcher(null, include, exclude)
+            }
+            return null
         }
 
         private fun getStringIArray(
@@ -618,7 +737,7 @@ data class RawSubscription(
                 matches = getStringIArray(jsonObject, "matches"),
                 excludeMatches = getStringIArray(jsonObject, "excludeMatches"),
                 anyMatches = getStringIArray(jsonObject, "anyMatches"),
-                unsupportedActionFields = unsupportedActionFields(jsonObject),
+                excludeAllMatches = getStringIArray(jsonObject, "excludeAllMatches"),
                 key = getInt(jsonObject, "key"),
                 name = getString(jsonObject, "name"),
                 actionCd = getLong(jsonObject, "actionCd") ?: getLong(jsonObject, "cd"),
@@ -638,11 +757,10 @@ data class RawSubscription(
                 actionMaximumKey = getInt(jsonObject, "actionMaximumKey"),
                 actionCdKey = getInt(jsonObject, "actionCdKey"),
                 order = getInt(jsonObject, "order"),
-                versionCodes = getLongIArray(jsonObject, "versionCodes"),
-                excludeVersionCodes = getLongIArray(jsonObject, "excludeVersionCodes"),
-                versionNames = getStringIArray(jsonObject, "versionNames"),
-                excludeVersionNames = getStringIArray(jsonObject, "excludeVersionNames"),
+                versionCode = getCompatVersionCode(jsonObject),
+                versionName = getCompatVersionName(jsonObject),
                 position = getPosition(jsonObject),
+                swipeArg = getSwipeArg(jsonObject),
                 forcedTime = getLong(jsonObject, "forcedTime"),
                 priorityTime = getLong(jsonObject, "priorityTime"),
                 priorityActionMaximum = getInt(jsonObject, "priorityActionMaximum"),
@@ -687,10 +805,8 @@ data class RawSubscription(
                 order = getInt(jsonObject, "order"),
                 forcedTime = getLong(jsonObject, "forcedTime"),
                 scopeKeys = getIntIArray(jsonObject, "scopeKeys"),
-                versionCodes = getLongIArray(jsonObject, "versionCodes"),
-                excludeVersionCodes = getLongIArray(jsonObject, "excludeVersionCodes"),
-                versionNames = getStringIArray(jsonObject, "versionNames"),
-                excludeVersionNames = getStringIArray(jsonObject, "excludeVersionNames"),
+                versionCode = getCompatVersionCode(jsonObject),
+                versionName = getCompatVersionName(jsonObject),
                 priorityTime = getLong(jsonObject, "priorityTime"),
                 priorityActionMaximum = getInt(jsonObject, "priorityActionMaximum"),
             )
@@ -717,10 +833,8 @@ data class RawSubscription(
                 enable = getBoolean(jsonObject, "enable"),
                 activityIds = getStringIArray(jsonObject, "activityIds"),
                 excludeActivityIds = getStringIArray(jsonObject, "excludeActivityIds"),
-                versionCodes = getLongIArray(jsonObject, "versionCodes"),
-                excludeVersionCodes = getLongIArray(jsonObject, "excludeVersionCodes"),
-                versionNames = getStringIArray(jsonObject, "versionNames"),
-                excludeVersionNames = getStringIArray(jsonObject, "excludeVersionNames"),
+                versionCode = getCompatVersionCode(jsonObject),
+                versionName = getCompatVersionName(jsonObject),
             )
         }
 
@@ -755,10 +869,11 @@ data class RawSubscription(
                 excludeMatches = getStringIArray(jsonObject, "excludeMatches"),
                 matches = getStringIArray(jsonObject, "matches"),
                 anyMatches = getStringIArray(jsonObject, "anyMatches"),
-                unsupportedActionFields = unsupportedActionFields(jsonObject),
+                excludeAllMatches = getStringIArray(jsonObject, "excludeAllMatches"),
                 order = getInt(jsonObject, "order"),
                 forcedTime = getLong(jsonObject, "forcedTime"),
                 position = getPosition(jsonObject),
+                swipeArg = getSwipeArg(jsonObject),
                 priorityTime = getLong(jsonObject, "priorityTime"),
                 priorityActionMaximum = getInt(jsonObject, "priorityActionMaximum"),
             )

@@ -10,7 +10,8 @@ final class QqMiniAppSplash {
     static final String RULE = "qq-miniapp-startup";
     static final long READY_DELAY_MS = 850;
     static final long EARLY_TEST_DELAY_MS = 400;
-    private static final int VERSION = 16750;
+    static final int MIN_VERSION = 16750;
+    static final int MAX_VERSION = 17218;
     private static final String FRAME = "android.widget.FrameLayout";
     private static final String TEXT = "android.widget.TextView";
     private static final String IMAGE_BUTTON = "android.widget.ImageButton";
@@ -30,7 +31,7 @@ final class QqMiniAppSplash {
     }
 
     static boolean supports(String pkg, long version) {
-        return PACKAGE.equals(pkg) && version == VERSION;
+        return PACKAGE.equals(pkg) && version >= MIN_VERSION && version <= MAX_VERSION;
     }
 
     static boolean readyForScheduledCheck(long firstMatch, long now) {

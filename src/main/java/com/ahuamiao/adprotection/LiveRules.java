@@ -1,5 +1,7 @@
 package com.ahuamiao.adprotection;
 
+import android.content.Context;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -36,6 +38,7 @@ final class LiveRules {
 
     private final List<Spec> rules;
     private final Set<String> packages;
+    private static volatile LiveRules bundled;
 
     private LiveRules(List<Spec> rules, Set<String> packages) {
         this.rules = List.copyOf(rules);
@@ -62,6 +65,21 @@ final class LiveRules {
             rules.add(rule);
         }
         return new LiveRules(rules, packages);
+    }
+
+    static LiveRules bundled(Context context) throws Exception {
+        LiveRules loaded = bundled;
+        if (loaded != null) return loaded;
+        synchronized (LiveRules.class) {
+            loaded = bundled;
+            if (loaded == null) {
+                try (var input = context.getAssets().open("live-rules.json")) {
+                    loaded = parse(new String(input.readAllBytes(), StandardCharsets.UTF_8));
+                    bundled = loaded;
+                }
+            }
+            return loaded;
+        }
     }
 
     private static Spec parseRule(Map<?, ?> rule) {

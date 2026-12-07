@@ -38,14 +38,23 @@ import org.json.JSONObject;
 public final class MainActivity extends Activity {
     private static final String ORIGIN = "https://zadix.local";
     private static final String PAGE = ORIGIN + "/index.html";
+    private static final int BACKGROUND = 0xff03050a;
     private static final String RELEASES = "https://github.com/" + BuildConfig.RELEASE_REPOSITORY + "/releases";
     private static final String RELEASE_API = "https://api.github.com/repos/" + BuildConfig.RELEASE_REPOSITORY
             + "/releases?per_page=20";
     private static final String TAG = "v?[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}";
     private static final int IMPORT_RULES = 2;
     private static final int SAVE_RULES = 3;
-    private static final Map<String,String> ASSETS = Map.of("/index.html", "text/html", "/style.css", "text/css",
-            "/app.js", "application/javascript", "/rules.js", "application/javascript");
+    private record Asset(String path, String mime, String encoding) {}
+    private static final Map<String,Asset> ASSETS = Map.ofEntries(
+            Map.entry("/index.html", new Asset("index.html", "text/html", "utf-8")),
+            Map.entry("/style.css", new Asset("style.css", "text/css", "utf-8")),
+            Map.entry("/app.js", new Asset("app.js", "application/javascript", "utf-8")),
+            Map.entry("/rules.js", new Asset("rules.js", "application/javascript", "utf-8")),
+            Map.entry("/release.json", new Asset("release.json", "application/json", "utf-8")),
+            Map.entry("/favicon.svg", new Asset("favicon.svg", "image/svg+xml", null)),
+            Map.entry("/favicon.ico", new Asset("favicon.svg", "image/svg+xml", null)),
+            Map.entry("/blog-button-tick.wav", new Asset("blog-button-tick.wav", "audio/wav", null)));
 
     private final ExecutorService requests = Executors.newSingleThreadExecutor();
     private final ExecutorService network = Executors.newSingleThreadExecutor();
@@ -70,20 +79,20 @@ public final class MainActivity extends Activity {
             rulesBusy = pendingSave != null;
         }
         var frame = new FrameLayout(this);
-        frame.setBackgroundColor(0xfff3f4f1);
+        frame.setBackgroundColor(BACKGROUND);
         frame.setOnApplyWindowInsetsListener((view, insets) -> {
             var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             var controller = view.getWindowInsetsController();
             if (controller != null) {
-                int appearance = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                controller.setSystemBarsAppearance(appearance, appearance);
+                controller.setSystemBarsAppearance(0, lightBars);
             }
             return insets;
         });
         web = new WebView(this);
-        web.setBackgroundColor(0xfff3f4f1);
+        web.setBackgroundColor(BACKGROUND);
         var settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setAllowFileAccess(false);
@@ -98,10 +107,11 @@ public final class MainActivity extends Activity {
 
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri url = request.getUrl();
-                String mime = trusted(url) ? ASSETS.get(url.getPath()) : null;
-                if (mime != null && "GET".equals(request.getMethod())) {
+                Asset asset = trusted(url) ? ASSETS.get(url.getPath()) : null;
+                if (asset != null && "GET".equals(request.getMethod())) {
                     try {
-                        return new WebResourceResponse(mime, "utf-8", getAssets().open("zadix" + url.getPath()));
+                        return new WebResourceResponse(asset.mime(), asset.encoding(),
+                                getAssets().open("zadix/" + asset.path()));
                     } catch (IOException ignored) { }
                 }
                 return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", Map.of(),
@@ -141,13 +151,14 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         getContentResolver().registerContentObserver(endpoint, false, liveChanges);
-        refresh();
     }
 
     @Override protected void onResume() {
         super.onResume();
-        refresh();
-        post("catalog-refresh");
+        if (ui != null) {
+            refresh();
+            post("catalog-refresh");
+        }
     }
 
     @Override protected void onStop() {

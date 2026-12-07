@@ -10,6 +10,9 @@ const files = new Map([
   ['/app.js', ['app.js', 'text/javascript']],
   ['/rules.js', ['rules.js', 'text/javascript']],
   ['/release.json', ['release.json', 'application/json']],
+  ['/blog-button-tick.wav', ['blog-button-tick.wav', 'audio/wav']],
+  ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
+  ['/favicon.ico', ['favicon.svg', 'image/svg+xml']],
 ]);
 const port = Number(process.argv[2] || '4173');
 const server = http.createServer((request, response) => {

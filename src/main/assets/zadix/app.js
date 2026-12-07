@@ -5,6 +5,7 @@ let releaseApi='https://api.github.com/repos/17hwliao/zadix/releases?per_page=20
 const native=location.hostname==='zadix.local';
 let currentVersion='', currentBuild, port, state, noticeTimer, toggling=false;
 let localRules, previewPermission=false, previewRunning=false, previewTile=false, updatePending=false;
+let buttonAudio, hoverSoundAt=0, ruleFilesPromise;
 const labels={overview:'概览',rules:'规则库',guide:'使用指南',settings:'设置'};
 const categories={opening:'开屏广告',fullscreen:'全屏广告',partial:'局部广告',inline:'分段广告',mixed:'综合广告',other:'其他规则'};
 const sampleApps={
@@ -21,6 +22,31 @@ const pending=new Set();
 const dialog=byId('guide-dialog');
 let dialogAction, dialogOrigin;
 let releaseTag;
+function playButtonTick(hover=false){
+  if(hover){
+    const now=Date.now();
+    if(now-hoverSoundAt<90)return;
+    hoverSoundAt=now;
+  }
+  try{
+    buttonAudio||=new Audio('blog-button-tick.wav');
+    buttonAudio.currentTime=0;
+    const playback=buttonAudio.play();
+    playback?.catch(()=>{});
+  }catch{}
+}
+document.addEventListener('pointerover',event=>{
+  if(event.pointerType!=='mouse')return;
+  const control=event.target.closest?.('button:not(:disabled),a[href]');
+  if(!control||control.contains(event.relatedTarget))return;
+  playButtonTick(true);
+});
+document.addEventListener('pointerdown',event=>{
+  if(event.target.closest?.('button:not(:disabled),a[href]'))playButtonTick();
+});
+document.addEventListener('keydown',event=>{
+  if((event.key==='Enter'||event.key===' ')&&event.target.matches?.('button:not(:disabled),a[href]'))playButtonTick();
+});
 function text(id,value){byId(id).textContent=value;}
 function feedback(id,message,error=false){const el=byId(id);el.textContent=message;el.dataset.error=String(error);}
 function notice(message){clearTimeout(noticeTimer);text('notice',message);byId('notice').hidden=false;noticeTimer=setTimeout(()=>byId('notice').hidden=true,3800);}
@@ -216,12 +242,25 @@ function download(blob, name='Zadix.zadixsource'){
   a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),3000);
 }
+function loadRuleFiles(){
+  if(typeof RuleFiles!=='undefined')return Promise.resolve();
+  if(ruleFilesPromise)return ruleFilesPromise;
+  ruleFilesPromise=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.src='rules.js';script.async=true;
+    script.onload=()=>typeof RuleFiles!=='undefined'?resolve():reject(new Error('规则资料工具未就绪。'));
+    script.onerror=()=>reject(new Error('无法加载规则资料工具。'));
+    document.head.append(script);
+  }).catch(error=>{ruleFilesPromise=undefined;throw error;});
+  return ruleFilesPromise;
+}
 function ruleBusy(busy){busy?pending.add('rules'):pending.delete('rules');syncButtons();}
-function ruleAction(action){
+async function ruleAction(action){
   if(pending.has('rules'))return;
   if(action==='pick'){
     if(native){if(send(action)){ruleBusy(true);feedback('rules-message','请选择文件。');}}
-    else byId('files').click();
+    else try{await loadRuleFiles();byId('files').click();}
+    catch(error){feedback('rules-message',error.message,true);}
     return;
   }
   if(!state?.canExport)return;
@@ -280,7 +319,7 @@ byId('files').addEventListener('change',async event=>{
   const files=[...event.target.files];event.target.value='';
   if(!files.length||pending.has('rules'))return;
   ruleBusy(true);feedback('rules-message','正在检查所选文件…');
-  try{localRules=await RuleFiles.fromFile(files[0]);feedback('rules-message','已读取资料包 · '+localRules.description);}
+  try{await loadRuleFiles();localRules=await RuleFiles.fromFile(files[0]);feedback('rules-message','已读取资料包 · '+localRules.description);}
   catch(error){feedback('rules-message',error.message||'无法读取所选文件。',true);}
   finally{ruleBusy(false);preview();}
 });
@@ -300,7 +339,10 @@ document.querySelectorAll('[data-act]').forEach(el=>el.addEventListener('click',
     case 'cleanup': if(native)send('cleanup');else notice('系统清理在 Android 上打开。本地验收无设备连接。');break;
     case 'update': checkUpdate();break;
     case 'releases': openReleases();break;
-    case 'example': download(RuleFiles.example(),'Zadix-Example.zadixsource');break;
+    case 'example':
+      try{await loadRuleFiles();download(RuleFiles.example(),'Zadix-Example.zadixsource');}
+      catch(error){notice(error.message);}
+      break;
     default: ruleAction(action);
   }
 }));

@@ -169,4 +169,21 @@ public final class LiveControllerTest {
         tryWork(gate.work(next));
         assertEquals(1, clicks.get());
     }
+
+    @Test public void sourcePollingResetsOnOtherAppAndPausesAfterTransientUnavailableRoots() {
+        assertEquals(LiveController.PollAction.CONTINUE_WAKE,
+                LiveController.nextSourcePoll(LiveController.RootState.PRESENT, 0, false));
+        assertEquals(LiveController.PollAction.RESET_SOURCE,
+                LiveController.nextSourcePoll(LiveController.RootState.OTHER_APP, 1, true));
+        assertEquals(LiveController.PollAction.RESET_SOURCE,
+                LiveController.nextSourcePoll(LiveController.RootState.OTHER_APP, 1, false));
+        assertEquals(LiveController.PollAction.CONTINUE_WAKE,
+                LiveController.nextSourcePoll(LiveController.RootState.UNAVAILABLE, 1, true));
+        assertEquals(LiveController.PollAction.CONTINUE_WAKE,
+                LiveController.nextSourcePoll(LiveController.RootState.UNAVAILABLE, 2, true));
+        assertEquals(LiveController.PollAction.PAUSE_POLLING,
+                LiveController.nextSourcePoll(LiveController.RootState.UNAVAILABLE, 3, true));
+        assertEquals(LiveController.PollAction.PAUSE_POLLING,
+                LiveController.nextSourcePoll(LiveController.RootState.UNAVAILABLE, 1, false));
+    }
 }

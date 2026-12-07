@@ -11,7 +11,8 @@ final class NetdiskSplash {
     static final String AD_CONTAINER = PACKAGE + ":id/fl_ad_container";
     static final List<String> AD_MARKER_IDS = List.of(PACKAGE + ":id/full_mark", PACKAGE + ":id/tv_dsp");
     static final String BLOCKED_VIEW = PACKAGE + ":id/dialog_cancel";
-    static final int SUPPORTED_VERSION = 4262;
+    static final int MIN_VERSION = 4262;
+    static final int MAX_VERSION = 4290;
     private static final Pattern SKIP = Pattern.compile("跳过(?:\\h*[0-9]{1,2}(?:\\h*秒)?)?");
     private static final long OPENING_MS = 10_000;
 
@@ -27,8 +28,12 @@ final class NetdiskSplash {
     record Node(String id, Label label, boolean visible, boolean clickable, int parent, Box box) {}
     record Result(boolean adPresent, LiveRules.Match match) {}
 
+    static boolean supportsVersion(long version) {
+        return version >= MIN_VERSION && version <= MAX_VERSION;
+    }
+
     static boolean inOpening(String pkg, String activity, long version, long started, long now) {
-        return ownsWindow(pkg, activity) && version == SUPPORTED_VERSION
+        return ownsWindow(pkg, activity) && supportsVersion(version)
                 && started >= 0 && now >= started && now - started <= OPENING_MS;
     }
 

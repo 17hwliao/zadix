@@ -22,7 +22,6 @@ import android.view.accessibility.AccessibilityWindowInfo;
 import com.ahuamiao.adprotection.LiveTiming.Outcome;
 import com.ahuamiao.adprotection.LiveTiming.ReadPhase;
 import java.io.File;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -56,8 +55,11 @@ public final class LiveAccessibility extends AccessibilityService {
     private final RuleSession sourceSession = new RuleSession(SystemClock::uptimeMillis);
     private StartupSourceStore.Snapshot sourceProfile;
     private String sourceForeground;
+    private AppInfo cachedSourceApp;
     private long sourceEnteredAt = -1;
     private long sourceScanAt = -1;
+    private long lastSourceScanAt;
+    private int sourceMissingRoots;
     private Window sourceWindow;
     private LiveRuntime runtime;
     private LiveRules rules;
@@ -82,8 +84,8 @@ public final class LiveAccessibility extends AccessibilityService {
                 ? new LiveTiming(SystemClock::uptimeMillis,
                         BuildConfig.LOCAL_TREE_TIMING ? SystemClock::elapsedRealtimeNanos : null,
                         line -> Log.i(LiveTiming.TAG, line)) : null;
-        try (var input = getAssets().open("live-rules.json")) {
-            rules = LiveRules.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8));
+        try {
+            rules = LiveRules.bundled(getApplicationContext());
         } catch (Exception error) {
             rules = null;
         }
@@ -215,35 +217,40 @@ public final class LiveAccessibility extends AccessibilityService {
         String pkg = event.getPackageName() == null ? "" : event.getPackageName().toString();
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && windowId >= 0 && !pkg.isEmpty()) {
             String activity = event.getClassName() == null ? "" : event.getClassName().toString();
-            if (!isActivity(pkg, activity)) return;
+            if (!isActivity(pkg, activity)) {
+                if (sourceWindow != null && pkg.equals(sourceWindow.packageName())) scheduleSourceScan(0);
+                return;
+            }
             if (!pkg.equals(sourceForeground)) {
-                boolean observedPrevious = sourceForeground != null;
                 resetSource();
                 sourceForeground = pkg;
-                sourceEnteredAt = observedPrevious ? event.getEventTime() : -1;
+                sourceEnteredAt = event.getEventTime();
             }
             var window = new Window(pkg, activity, windowId);
-            if (!window.equals(sourceWindow)) {
-                sourceWindow = null;
-                cancelSourceScan();
-                if (sourceEnteredAt < 0 || !sourceAllowed(getPackageName(), pkg) || !runtime.allowsOpening(pkg)
-                        || QqMiniAppSplash.ownsWindow(pkg, activity)) return;
-                AppInfo app = sourceAppInfo(pkg);
-                if (app == null) return;
-                sourceSession.foreground(profile.profile(), app, activity, sourceEnteredAt);
-                sourceWindow = window;
+            sourceWindow = null;
+            cancelSourceScan();
+            if (!sourceAllowed(getPackageName(), pkg) || !runtime.allowsOpening(pkg)) return;
+            AppInfo app = sourceAppInfo(pkg);
+            if (app == null) return;
+            sourceSession.foreground(profile.profile(), app, activity, sourceEnteredAt);
+            sourceWindow = window;
+            sourceMissingRoots = 0;
+            if (BuildConfig.DEBUG) {
+                Log.i("ZadixDiag", "adopt " + pkg + "/" + activity + " active=" + sourceSession.getActiveRules().size()
+                        + " opening=" + sourceSession.opening());
             }
         } else if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
             if (sourceWindow != null && sourceWindow.id() == windowId &&
                     (event.getWindowChanges() & AccessibilityEvent.WINDOWS_CHANGE_REMOVED) != 0) {
-                sourceWindow = null;
-                cancelSourceScan();
+                scheduleSourceScan(0);
                 return;
             }
-        } else if (sourceWindow == null || !pkg.equals(sourceWindow.packageName()) || windowId != sourceWindow.id()) {
+        } else if (sourceWindow == null || !pkg.equals(sourceWindow.packageName())) {
             return;
         }
-        if (sourceWindow != null && sourceSession.opening()) scheduleSourceScan(0);
+        if (sourceWindow != null && !sourceSession.getActiveRules().isEmpty()) {
+            scheduleSourceScan(sourceSession.opening() ? 0 : 400);
+        }
     }
 
     private boolean isActivity(String pkg, String name) {
@@ -257,6 +264,7 @@ public final class LiveAccessibility extends AccessibilityService {
     }
 
     private AppInfo sourceAppInfo(String pkg) {
+        if (cachedSourceApp != null && pkg.equals(cachedSourceApp.getId())) return cachedSourceApp;
         try {
             var pm = getPackageManager();
             var info = pm.getPackageInfo(pkg, 0);
@@ -265,8 +273,10 @@ public final class LiveAccessibility extends AccessibilityService {
                     & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
             var home = pm.resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
                     PackageManager.MATCH_DEFAULT_ONLY);
-            return new AppInfo(pkg, info.getLongVersionCode(), info.versionName, system,
+            AppInfo resolved = new AppInfo(pkg, info.getLongVersionCode(), info.versionName, system,
                     home != null && home.activityInfo != null && pkg.equals(home.activityInfo.packageName));
+            cachedSourceApp = resolved;
+            return resolved;
         } catch (PackageManager.NameNotFoundException error) {
             return null;
         }
@@ -274,19 +284,51 @@ public final class LiveAccessibility extends AccessibilityService {
 
     private void scanSourceWindow() {
         sourceScanAt = -1;
+        lastSourceScanAt = SystemClock.uptimeMillis();
         Window window = sourceWindow;
         var work = runtime.gate.work(connection);
+        if (BuildConfig.DEBUG) {
+            Log.i("ZadixDiag", "scan win=" + (window == null ? "null" : window.packageName() + "/" + window.activity())
+                    + " work=" + (work != null) + " active=" + sourceSession.getActiveRules().size()
+                    + " opening=" + sourceSession.opening());
+        }
         if (window == null || work == null || !runtime.allowsOpening(window.packageName())
                 || sourceProfile != StartupSourceStore.current() || locked()) return;
+        var observedRoot = new LiveController.RootState[]{LiveController.RootState.UNAVAILABLE};
         try {
-            RuleSession.Match match = runtime.gate.query(work, () -> {
-                var root = sourceRoot(window);
-                return root == null ? null : sourceSession.query(root);
+            List<RuleSession.Match> matches = runtime.gate.query(work, () -> {
+                var probe = inspectSourceRoot(window);
+                observedRoot[0] = probe.state();
+                if (BuildConfig.DEBUG) {
+                    Log.i("ZadixDiag", "query root=" + (probe.node() != null) + " state=" + probe.state());
+                }
+                return probe.node() == null ? List.<RuleSession.Match>of() : sourceSession.queryAll(probe.node());
             });
-            if (match != null) {
-                runtime.gate.submit(work, () -> {
+            if (observedRoot[0] != LiveController.RootState.PRESENT) {
+                var action = LiveController.nextSourcePoll(observedRoot[0], ++sourceMissingRoots,
+                        sourceSession.opening());
+                if (action == LiveController.PollAction.RESET_SOURCE) {
+                    if (BuildConfig.DEBUG) Log.i("ZadixDiag", "poll-reset other-app");
+                    resetSource();
+                    return;
+                }
+                if (action == LiveController.PollAction.PAUSE_POLLING) {
+                    if (BuildConfig.DEBUG) Log.i("ZadixDiag", "poll-pause root-unavailable");
+                    return;
+                }
+            } else {
+                sourceMissingRoots = 0;
+            }
+            if (BuildConfig.DEBUG) {
+                Log.i("ZadixDiag", "matches=" + (matches == null ? "null" : matches.size()));
+            }
+            if (matches != null) for (RuleSession.Match match : matches) {
+                if (BuildConfig.DEBUG) Log.i("ZadixDiag", "submit-begin " + match.id());
+                boolean submitted = runtime.gate.submit(work, () -> {
                     if (!runtime.allowsOpening(window.packageName()) || sourceProfile != StartupSourceStore.current()
-                            || !window.equals(sourceWindow) || locked()) return false;
+                            || !window.equals(sourceWindow) || locked()) {
+                        return false;
+                    }
                     var root = sourceRoot(window);
                     if (root == null) return false;
                     boolean observedNetdiskAd = isNetdiskConfirmationWindow(window)
@@ -298,6 +340,11 @@ public final class LiveAccessibility extends AccessibilityService {
                     }
                     return accepted;
                 });
+                if (BuildConfig.DEBUG) Log.i("ZadixDiag", "submit-result=" + submitted);
+                if (submitted) {
+                    scheduleSourceScan(400);
+                    break;
+                }
             }
         } catch (RuntimeException error) {
             Log.w("StartupSource", "开屏规则执行中断", error);
@@ -308,20 +355,34 @@ public final class LiveAccessibility extends AccessibilityService {
         if (wake >= 0) scheduleSourceScan(wake);
     }
 
-    private AccessibilityNodeInfo sourceRoot(Window window) {
+    private record SourceRoot(LiveController.RootState state, AccessibilityNodeInfo node) {}
+
+    private SourceRoot inspectSourceRoot(Window window) {
         var root = getRootInActiveWindow();
-        if (root == null || root.getWindowId() != window.id() || !samePackage(window, root)) return null;
+        if (root == null) return new SourceRoot(LiveController.RootState.UNAVAILABLE, null);
         var info = root.getWindow();
-        return info != null && info.isActive() && info.isFocused()
-                && info.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
-                && info.getDisplayId() == Display.DEFAULT_DISPLAY ? root : null;
+        if (info == null || !info.isActive() || !info.isFocused()
+                || info.getType() != AccessibilityWindowInfo.TYPE_APPLICATION
+                || info.getDisplayId() != Display.DEFAULT_DISPLAY) {
+            return new SourceRoot(LiveController.RootState.UNAVAILABLE, null);
+        }
+        if (!samePackage(window, root)) {
+            return new SourceRoot(LiveController.RootState.OTHER_APP, null);
+        }
+        return new SourceRoot(LiveController.RootState.PRESENT, root);
+    }
+
+    private AccessibilityNodeInfo sourceRoot(Window window) {
+        return inspectSourceRoot(window).node();
     }
 
     private void resetSource() {
         cancelSourceScan();
         sourceWindow = null;
         sourceForeground = null;
+        cachedSourceApp = null;
         sourceEnteredAt = -1;
+        sourceMissingRoots = 0;
         sourceSession.clear();
     }
 
@@ -338,7 +399,10 @@ public final class LiveAccessibility extends AccessibilityService {
         if (profile == null || profile.profile() == null || sourceForeground != null || locked()) return;
         try {
             var root = getRootInActiveWindow();
-            if (root != null && root.getPackageName() != null) sourceForeground = root.getPackageName().toString();
+            if (root != null && root.getPackageName() != null) {
+                sourceForeground = root.getPackageName().toString();
+                sourceEnteredAt = SystemClock.uptimeMillis();
+            }
         } catch (RuntimeException ignored) {
             // The first window event establishes the baseline if Android cannot return a root.
         }
@@ -350,7 +414,11 @@ public final class LiveAccessibility extends AccessibilityService {
     }
 
     private void scheduleSourceScan(long delay) {
-        long deadline = SystemClock.uptimeMillis() + delay;
+        long now = SystemClock.uptimeMillis();
+        if (delay < 400 && lastSourceScanAt > 0 && now - lastSourceScanAt < 400) {
+            delay = 400 - (now - lastSourceScanAt);
+        }
+        long deadline = now + delay;
         if (sourceScanAt >= 0 && sourceScanAt <= deadline) return;
         cancelSourceScan();
         if (main.postAtTime(scanSource, deadline)) sourceScanAt = deadline;
@@ -358,7 +426,8 @@ public final class LiveAccessibility extends AccessibilityService {
 
     private boolean sourceOwns(Window window) {
         var imported = StartupSourceStore.current();
-        return imported != null && imported.profile() != null && NetdiskSplash.PACKAGE.equals(window.packageName());
+        return imported != null && imported.profile() != null
+                && sourceAllowed(getPackageName(), window.packageName());
     }
 
     static boolean sourceAllowed(String ownPackage, String pkg) {
@@ -376,8 +445,8 @@ public final class LiveAccessibility extends AccessibilityService {
         }
         if (pkg.equals(sourceForeground)) {
             resetSource();
-            sourceForeground = pkg;
         }
+        seedSourceForeground();
     }
 
     private static LiveTiming.Target timingTarget(Window window) {
@@ -559,7 +628,7 @@ public final class LiveAccessibility extends AccessibilityService {
     private boolean isNetdiskConfirmationWindow(Window window) {
         if (!NetdiskSplash.ownsWindow(window.packageName(), window.activity())) return false;
         var info = sourceAppInfo(window.packageName());
-        return info != null && info.getVersionCode() == NetdiskSplash.SUPPORTED_VERSION;
+        return info != null && NetdiskSplash.supportsVersion(info.getVersionCode());
     }
 
     private void beginCloseCheck(Window window, String rule, LiveController.Work work) {
@@ -627,7 +696,7 @@ public final class LiveAccessibility extends AccessibilityService {
     }
 
     private static boolean visibleIn(Window window, AccessibilityNodeInfo node) {
-        return node.isVisibleToUser() && node.getWindowId() == window.id() && samePackage(window, node);
+        return node.isVisibleToUser() && samePackage(window, node);
     }
 
     private void cancelCloseCheck() {

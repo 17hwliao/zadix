@@ -1,17 +1,20 @@
 package com.ahuamiao.adprotection;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
-import java.nio.charset.StandardCharsets;
 import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import li.songe.zadixsource.data.AppInfo;
@@ -21,27 +24,61 @@ final class RuleCatalog {
     static final String OPENING = "opening";
     private static final Set<String> CATEGORIES = Set.of(OPENING, "fullscreen", "partial", "inline", "mixed", "other");
     private static final int PAGE_SIZE = 60;
-    private record Row(String pkg, String label, boolean available, boolean enabled) {}
+    private record Row(String pkg, String label, boolean available) {}
     private final Context context;
     private final PackageManager packages;
     private final LiveRuntime runtime;
     private final LiveRules builtIn;
+    private final Map<String,List<Row>> cachedRows = new HashMap<>();
 
     RuleCatalog(Context context, LiveRuntime runtime) {
         this.context = context;
         this.runtime = runtime;
         packages = context.getPackageManager();
-        try (var input = context.getAssets().open("live-rules.json")) {
-            builtIn = LiveRules.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8));
+        try {
+            builtIn = LiveRules.bundled(context);
         } catch (Exception error) {
             throw new IllegalStateException("无法读取内置规则", error);
         }
+        var packagesChanged = new IntentFilter();
+        packagesChanged.addAction(Intent.ACTION_PACKAGE_ADDED);
+        packagesChanged.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        packagesChanged.addAction(Intent.ACTION_PACKAGE_CHANGED);
+        packagesChanged.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        packagesChanged.addDataScheme("package");
+        context.registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context ignored, Intent intent) {
+                invalidate();
+            }
+        }, packagesChanged, Context.RECEIVER_NOT_EXPORTED);
     }
 
-    Bundle page(String category, int offset) {
+    synchronized Bundle page(String category, int offset) {
         if (category == null || !CATEGORIES.contains(category) || offset < 0) {
             throw new IllegalArgumentException("未知规则分类");
         }
+        List<Row> matches = cachedRows.computeIfAbsent(category, this::buildRows);
+        var rows = new ArrayList<Bundle>();
+        int end = Math.min(matches.size(), offset + PAGE_SIZE);
+        for (Row row : matches.subList(Math.min(offset, matches.size()), end)) {
+            var item = new Bundle();
+            item.putString("packageName", row.pkg());
+            item.putString("label", row.label());
+            item.putBoolean("available", row.available());
+            item.putBoolean("enabled", row.available() && runtime.allowsOpening(row.pkg()));
+            rows.add(item);
+        }
+        var result = new Bundle();
+        result.putParcelableArrayList("apps", rows);
+        result.putInt("next", end < matches.size() ? end : -1);
+        return result;
+    }
+
+    synchronized void invalidate() {
+        cachedRows.clear();
+    }
+
+    private List<Row> buildRows(String category) {
         var profile = profile();
         Map<String, Set<String>> appCategories = profile == null ? Map.of() : profile.getAppCategories();
         boolean opening = OPENING.equals(category);
@@ -65,24 +102,11 @@ final class RuleCatalog {
             String label = application.loadLabel(packages).toString().strip();
             if (label.isEmpty()) label = info.packageName;
             if (label.length() > 120) label = label.substring(0, 120);
-            matches.add(new Row(info.packageName, label, available, available && runtime.allowsOpening(info.packageName)));
+            matches.add(new Row(info.packageName, label, available));
         }
         var collator = Collator.getInstance();
         matches.sort(Comparator.comparing(Row::label, collator).thenComparing(Row::pkg));
-        var rows = new ArrayList<Bundle>();
-        int end = Math.min(matches.size(), Math.min(matches.size(), offset) + PAGE_SIZE);
-        for (Row row : matches.subList(Math.min(offset, matches.size()), end)) {
-            var item = new Bundle();
-            item.putString("packageName", row.pkg());
-            item.putString("label", row.label());
-            item.putBoolean("available", row.available());
-            item.putBoolean("enabled", row.enabled());
-            rows.add(item);
-        }
-        var result = new Bundle();
-        result.putParcelableArrayList("apps", rows);
-        result.putInt("next", end < matches.size() ? end : -1);
-        return result;
+        return List.copyOf(matches);
     }
 
     private Iterable<PackageInfo> visiblePackages(Map<String, Set<String>> appCategories, String category) {

@@ -59,8 +59,23 @@ class StartupProfile private constructor(
     private fun RawSubscription.RawGroupProps.startup() =
         name.startsWith("开屏广告") && valid
 
+    private fun RawSubscription.RawGroupProps.executable() =
+        valid && (name.startsWith("开屏广告") || name.startsWith("全屏广告") || name.startsWith("局部广告") || name.startsWith("分段广告"))
+
+    private fun RawSubscription.RawGroupProps.defaultEnable() = enable ?: true
+
+    private fun RawSubscription.RawGroupProps.appDefaultEnable(categoryEnable: Boolean?) =
+        if (name.startsWith("全屏广告") || name.startsWith("局部广告") || name.startsWith("分段广告")) {
+            true
+        } else {
+            categoryEnable ?: defaultEnable()
+        }
+
     fun supportsOpening(app: AppInfo): Boolean =
-        compile(app, RuleSession { 0L }).any { it.matchActivity(app.id, null) }
+        compile(app, RuleSession { 0L }).any { it.isOpening && it.matchActivity(app.id, null) }
+
+    fun supportsCategory(app: AppInfo, category: String): Boolean =
+        compile(app, RuleSession { 0L }).any { it.category == category && it.matchActivity(app.id, null) }
 
     fun compile(app: AppInfo, session: RuleSession): List<ResolvedRule> {
         val appRules = mutableListOf<AppRule>()
@@ -69,7 +84,7 @@ class StartupProfile private constructor(
             val globals = linkedMapOf<RawSubscription.RawGlobalGroup, List<GlobalRule>>()
             for (group in subscription.globalGroups) {
                 val config = config(item.id, 3, key = group.key)
-                if (!(config?.enable ?: group.enable ?: true) || !group.startup()) continue
+                if (!(config?.enable ?: group.defaultEnable()) || !group.executable()) continue
                 val resolved = ResolvedGlobalGroup(group, subscription, item, config, session)
                 globals[group] = group.rules.map { GlobalRule(it, resolved, app) }
             }
@@ -86,7 +101,7 @@ class StartupProfile private constructor(
                 val categoryEnable = category?.let {
                     categories.getOrDefault(CategoryKey(item.id, it.key), it.enable)
                 }
-                if (!(config?.enable ?: categoryEnable ?: group.enable ?: true) || !group.startup()) continue
+                if (!(config?.enable ?: group.appDefaultEnable(categoryEnable)) || !group.executable()) continue
                 val resolved = ResolvedAppGroup(group, subscription, item, config, session, rawApp, true)
                 groups[group] = group.rules.map { AppRule(it, resolved, app) }.filter { it.enable }
             }

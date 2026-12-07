@@ -465,6 +465,14 @@ class A11yContext(
                 rule.matchOption,
             )?.let { return null }
         }
+        for (selector in rule.excludeAllMatches) {
+            querySelector(
+                queryNode,
+                selector,
+                rule.matchOption,
+            )?.let { return null }
+        }
         return resultNode
     }
 }
+

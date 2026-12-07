@@ -149,6 +149,15 @@ final class LiveController {
         }
     }
 
+    enum RootState { PRESENT, OTHER_APP, UNAVAILABLE }
+    enum PollAction { CONTINUE_WAKE, PAUSE_POLLING, RESET_SOURCE }
+
+    static PollAction nextSourcePoll(RootState state, int consecutiveMissing, boolean opening) {
+        if (state == RootState.PRESENT) return PollAction.CONTINUE_WAKE;
+        if (state == RootState.OTHER_APP) return PollAction.RESET_SOURCE;
+        return opening && consecutiveMissing <= 2 ? PollAction.CONTINUE_WAKE : PollAction.PAUSE_POLLING;
+    }
+
     private void invalidate() {
         generation++;
         running = false;

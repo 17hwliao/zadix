@@ -17,7 +17,9 @@ public final class NetdiskSplashTest {
 
     @Test public void requiresAnExactOpeningWindowAndVersion() {
         assertTrue(NetdiskSplash.inOpening(NetdiskSplash.PACKAGE, NetdiskSplash.MAIN, 4262, 100, 600));
-        assertFalse(NetdiskSplash.inOpening(NetdiskSplash.PACKAGE, NetdiskSplash.MAIN, 4263, 100, 600));
+        assertTrue(NetdiskSplash.inOpening(NetdiskSplash.PACKAGE, NetdiskSplash.MAIN, 4290, 100, 600));
+        assertFalse(NetdiskSplash.inOpening(NetdiskSplash.PACKAGE, NetdiskSplash.MAIN, 4261, 100, 600));
+        assertFalse(NetdiskSplash.inOpening(NetdiskSplash.PACKAGE, NetdiskSplash.MAIN, 4291, 100, 600));
         assertFalse(NetdiskSplash.inOpening(NetdiskSplash.PACKAGE, NetdiskSplash.MAIN, 4262, -1, 600));
         assertTrue(NetdiskSplash.inOpening(NetdiskSplash.PACKAGE, NetdiskSplash.MAIN, 4262, 100, 6600));
         assertFalse(NetdiskSplash.inOpening(NetdiskSplash.PACKAGE, NetdiskSplash.MAIN, 4262, 100, 10101));
@@ -52,9 +54,11 @@ public final class NetdiskSplashTest {
             var marker = new LiveRules.Node(pkg + ":id/" + pair[0], true, false);
             var close = new LiveRules.Node(pkg + ":id/" + pair[1], true, true);
             assertNotNull(rules.match(pkg, 4262, activity, List.of(marker, close)));
+            assertNotNull(rules.match(pkg, 4290, activity, List.of(marker, close)));
             assertNull(rules.match(pkg, 4262, activity, List.of(close)));
             assertNull(rules.match(pkg, 4262, activity, List.of(marker, close, close)));
-            assertNull(rules.match(pkg, 4263, activity, List.of(marker, close)));
+            assertNull(rules.match(pkg, 4261, activity, List.of(marker, close)));
+            assertNull(rules.match(pkg, 4291, activity, List.of(marker, close)));
         }
     }
 

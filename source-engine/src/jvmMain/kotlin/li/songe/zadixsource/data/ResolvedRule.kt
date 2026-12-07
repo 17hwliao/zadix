@@ -17,11 +17,22 @@ sealed class ResolvedRule(
     val key = rule.key
     val index = group.rules.indexOfFirst { r -> r === rule }
     val excludeData = g.excludeData
+    val category = when {
+        group.name.startsWith("开屏广告") -> "opening"
+        group.name.startsWith("全屏广告") -> "fullscreen"
+        group.name.startsWith("局部广告") -> "partial"
+        group.name.startsWith("分段广告") -> "inline"
+        group.name.startsWith("综合广告") -> "mixed"
+        else -> "other"
+    }
+    val isOpening = category == "opening"
     private val preKeys = (rule.preKeys ?: emptyList()).toSet()
     val matches =
         (rule.matches ?: emptyList()).map { s -> group.cacheMap[s] ?: Selector.parse(s) }
     val excludeMatches =
         (rule.excludeMatches ?: emptyList()).map { s -> group.cacheMap[s] ?: Selector.parse(s) }
+    val excludeAllMatches =
+        (rule.excludeAllMatches ?: emptyList()).map { s -> group.cacheMap[s] ?: Selector.parse(s) }
     val anyMatches =
         (rule.anyMatches ?: emptyList()).map { s -> group.cacheMap[s] ?: Selector.parse(s) }
 
@@ -52,7 +63,7 @@ sealed class ResolvedRule(
     } ?: group.actionMaximum
 
     private val hasSlowSelector by lazy {
-        (matches + excludeMatches + anyMatches).any { s -> s.isSlow(matchOption) }
+        (matches + excludeMatches + anyMatches + excludeAllMatches).any { s -> s.isSlow(matchOption) }
     }
     val priorityTime = rule.priorityTime ?: group.priorityTime ?: 0
     val priorityActionMaximum = rule.priorityActionMaximum ?: group.priorityActionMaximum ?: 1
@@ -133,10 +144,13 @@ sealed class ResolvedRule(
 
     private val matchLimitTime = (matchTime ?: 0) + matchDelay
 
-    val resetMatchTypeWhenActivity = when (resetMatch) {
-        "app" -> false
-        "activity" -> true
-        else -> true
+    val resetMatchType = ResetMatchType.from(resetMatch)
+
+    fun resetState(time: Long) {
+        actionCount.value = 0
+        actionDelayTriggerTime = 0
+        actionTriggerTime.value = 0
+        matchChangedTime = time
     }
 
     private val performer = ActionPerformer.getAction(rule.action ?: rule.position?.let {
@@ -148,7 +162,7 @@ sealed class ResolvedRule(
         node: AccessibilityNodeInfo,
         viewport: Rect,
     ): ActionResult {
-        return performer.perform(context, node, rule.position, viewport)
+        return performer.perform(context, node, rule.position, rule.swipeArg, viewport)
     }
 
 
@@ -201,6 +215,18 @@ sealed class RuleStatus(val name: String) {
 
     val ok: Boolean
         get() = this === StatusOk
+}
+
+enum class ResetMatchType(val value: String) {
+    Activity("activity"),
+    Match("match"),
+    App("app"),
+    ;
+
+    companion object {
+        fun from(value: String?): ResetMatchType =
+            entries.find { it.value == value } ?: Activity
+    }
 }
 
 fun getFixActivityIds(

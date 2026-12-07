@@ -17,6 +17,9 @@ class RuleSession(private val clock: java.util.function.LongSupplier) {
 
     fun now(): Long = clock.asLong
 
+    val activeRules: List<ResolvedRule>
+        get() = active
+
     fun foreground(profile: StartupProfile, app: AppInfo, activity: String, enteredAt: Long) {
         if (app != this.app) {
             clear()
@@ -27,14 +30,20 @@ class RuleSession(private val clock: java.util.function.LongSupplier) {
         } else if (activity == this.activity) {
             return
         }
+        val previous = active
         val next = allRules.filter { it.matchActivity(app.id, activity) }
         if (this.activity != null) {
+            val transitionTime = now()
             for (rule in next) {
-                if (rule.resetMatchTypeWhenActivity) {
-                    rule.actionDelayTriggerTime = 0
-                    rule.actionCount.value = 0
+                val previouslyMatched = previous.contains(rule)
+                when (rule.resetMatchType) {
+                    ResetMatchType.Activity -> rule.resetState(transitionTime)
+                    ResetMatchType.Match ->
+                        if (!previouslyMatched) rule.resetState(transitionTime)
+
+                    ResetMatchType.App -> Unit
                 }
-                if (rule !in active) rule.matchChangedTime = now()
+                if (!previouslyMatched) rule.matchChangedTime = transitionTime
             }
         }
         active = next
@@ -50,19 +59,25 @@ class RuleSession(private val clock: java.util.function.LongSupplier) {
         lastAcceptedAt = null
     }
 
-    fun opening(): Boolean = active.isNotEmpty() && now() - enteredAt in 0..OPENING_LIMIT_MS
+    fun opening(): Boolean =
+        active.any { it.isOpening && inOpening(it) }
+
+    private fun inOpening(rule: ResolvedRule): Boolean =
+        now() - rule.matchChangedTime in 0..OPENING_LIMIT_MS
 
     fun nextWake(): Long {
-        if (!opening()) return -1
+        val rules = active.filter { !it.isOpening || inOpening(it) }
+        if (rules.isEmpty()) return -1
         val time = now()
-        val deadlines = active.mapNotNull { rule ->
+        val deadlines = rules.mapNotNull { rule ->
             when (rule.status) {
                 RuleStatus.Status3 -> rule.matchChangedTime + rule.matchDelay
                 RuleStatus.Status6 -> rule.actionDelayTriggerTime + rule.actionDelay
                 RuleStatus.StatusOk, RuleStatus.Status5 ->
-                    if (rule.checkForced() || time - enteredAt < 5000 ||
-                        lastAcceptedAt?.let { time - it < 3000 } == true
-                    ) time + 300 else null
+                    if (!rule.isOpening) time + 1000
+                    else if (rule.checkForced() || time - rule.matchChangedTime < 5000 ||
+                        lastAcceptedAt?.let { time - it < 3000 } == true) time + 300
+                    else null
                 else -> null
             }
         }
@@ -73,25 +88,27 @@ class RuleSession(private val clock: java.util.function.LongSupplier) {
         fun id(): String = "source:${rule.subsItem.id}:${rule.type}:${rule.g.group.key}:${rule.index}"
     }
 
-    fun query(root: AccessibilityNodeInfo): Match? {
-        if (!opening()) return null
+    fun query(root: AccessibilityNodeInfo): Match? = queryAll(root).firstOrNull()
+
+    fun queryAll(root: AccessibilityNodeInfo): List<Match> {
         val context = A11yContext(root)
+        val result = mutableListOf<Match>()
         for (rule in active.sortedBy { if (it.isPriority()) 0 else 1 }) {
+            if (rule.isOpening && !inOpening(rule)) continue
             if (!rule.status.ok) continue
             val target = context.queryRule(rule, root) ?: continue
             if (!sameWindow(root, target)) continue
             if (rule.checkDelay()) continue
-            if (rule.status.ok) return Match(rule, target)
+            if (rule.status.ok) result += Match(rule, target)
         }
-        return null
+        return result
     }
 
     fun submit(match: Match, service: AccessibilityService, root: AccessibilityNodeInfo): Boolean {
         val rule = match.rule
-        if (!opening() || rule !in active || !rule.status.ok) return false
+        if ((rule.isOpening && !inOpening(rule)) || rule !in active || !rule.status.ok) return false
         val target = A11yContext(root).queryRule(rule, root) ?: return false
-        if (target != match.node || !sameWindow(root, target)) return false
-        if (hasSensitivePrompt(root)) return false
+        if (!sameWindow(root, target) || hasSensitivePrompt(root)) return false
         // Revalidate the node and its bounds immediately before executing an upstream action.
         val before = Rect().also { target.getBoundsInScreen(it) }
         if (!target.refresh() || !sameWindow(root, target)) return false

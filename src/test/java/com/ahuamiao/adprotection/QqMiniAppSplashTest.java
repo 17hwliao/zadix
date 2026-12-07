@@ -16,7 +16,9 @@ public final class QqMiniAppSplashTest {
         var host = QqMiniAppSplash.PACKAGE;
         var activity = QqMiniAppSplash.ACTIVITY;
         assertTrue(QqMiniAppSplash.inOpening(host, activity, 16750, 20, 900));
-        assertFalse(QqMiniAppSplash.inOpening(host, activity, 16751, 20, 900));
+        assertTrue(QqMiniAppSplash.inOpening(host, activity, 17218, 20, 900));
+        assertFalse(QqMiniAppSplash.inOpening(host, activity, 16749, 20, 900));
+        assertFalse(QqMiniAppSplash.inOpening(host, activity, 17219, 20, 900));
         assertFalse(QqMiniAppSplash.inOpening(host, activity, 16750, 20, 10_021));
         assertFalse(QqMiniAppSplash.ownsWindow(host, activity.replace("Activity0", "Activity1")));
         assertFalse(QqMiniAppSplash.ownsWindow("com.tencent.mm", activity));

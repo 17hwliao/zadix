@@ -2,11 +2,11 @@ package li.songe.zadixsource.data
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.res.Resources
 import android.graphics.Path
 import android.graphics.Rect
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
-import android.content.res.Resources
 
 data class ActionResult(
     val action: String?,
@@ -18,6 +18,7 @@ sealed class ActionPerformer(val action: String) {
         context: AccessibilityService,
         node: AccessibilityNodeInfo,
         position: RawSubscription.Position?,
+        swipeArg: RawSubscription.SwipeArg?,
         viewport: Rect,
     ): ActionResult
 
@@ -26,6 +27,7 @@ sealed class ActionPerformer(val action: String) {
             context: AccessibilityService,
             node: AccessibilityNodeInfo,
             position: RawSubscription.Position?,
+            swipeArg: RawSubscription.SwipeArg?,
             viewport: Rect,
         ): ActionResult {
             return ActionResult(
@@ -40,6 +42,7 @@ sealed class ActionPerformer(val action: String) {
             context: AccessibilityService,
             node: AccessibilityNodeInfo,
             position: RawSubscription.Position?,
+            swipeArg: RawSubscription.SwipeArg?,
             viewport: Rect,
         ): ActionResult {
             val rect = Rect()
@@ -71,15 +74,16 @@ sealed class ActionPerformer(val action: String) {
             context: AccessibilityService,
             node: AccessibilityNodeInfo,
             position: RawSubscription.Position?,
+            swipeArg: RawSubscription.SwipeArg?,
             viewport: Rect,
         ): ActionResult {
             if (node.isClickable) {
-                val result = ClickNode.perform(context, node, position, viewport)
+                val result = ClickNode.perform(context, node, position, swipeArg, viewport)
                 if (result.result) {
                     return result
                 }
             }
-            return ClickCenter.perform(context, node, position, viewport)
+            return ClickCenter.perform(context, node, position, swipeArg, viewport)
         }
     }
 
@@ -88,6 +92,7 @@ sealed class ActionPerformer(val action: String) {
             context: AccessibilityService,
             node: AccessibilityNodeInfo,
             position: RawSubscription.Position?,
+            swipeArg: RawSubscription.SwipeArg?,
             viewport: Rect,
         ): ActionResult {
             return ActionResult(
@@ -102,6 +107,7 @@ sealed class ActionPerformer(val action: String) {
             context: AccessibilityService,
             node: AccessibilityNodeInfo,
             position: RawSubscription.Position?,
+            swipeArg: RawSubscription.SwipeArg?,
             viewport: Rect,
         ): ActionResult {
             val rect = Rect()
@@ -136,15 +142,16 @@ sealed class ActionPerformer(val action: String) {
             context: AccessibilityService,
             node: AccessibilityNodeInfo,
             position: RawSubscription.Position?,
+            swipeArg: RawSubscription.SwipeArg?,
             viewport: Rect,
         ): ActionResult {
             if (node.isLongClickable) {
-                val result = LongClickNode.perform(context, node, position, viewport)
+                val result = LongClickNode.perform(context, node, position, swipeArg, viewport)
                 if (result.result) {
                     return result
                 }
             }
-            return LongClickCenter.perform(context, node, position, viewport)
+            return LongClickCenter.perform(context, node, position, swipeArg, viewport)
         }
     }
 
@@ -153,12 +160,55 @@ sealed class ActionPerformer(val action: String) {
             context: AccessibilityService,
             node: AccessibilityNodeInfo,
             position: RawSubscription.Position?,
+            swipeArg: RawSubscription.SwipeArg?,
             viewport: Rect,
         ): ActionResult {
             return ActionResult(
                 action = action,
                 result = context.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             )
+        }
+    }
+
+    data object None : ActionPerformer("none") {
+        override fun perform(
+            context: AccessibilityService,
+            node: AccessibilityNodeInfo,
+            position: RawSubscription.Position?,
+            swipeArg: RawSubscription.SwipeArg?,
+            viewport: Rect,
+        ): ActionResult {
+            return ActionResult(action = action, result = true)
+        }
+    }
+
+    data object Swipe : ActionPerformer("swipe") {
+        override fun perform(
+            context: AccessibilityService,
+            node: AccessibilityNodeInfo,
+            position: RawSubscription.Position?,
+            swipeArg: RawSubscription.SwipeArg?,
+            viewport: Rect,
+        ): ActionResult {
+            val args = swipeArg ?: return ActionResult(action, false)
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            val start = args.start.calc(rect) ?: return ActionResult(action, false)
+            val end = args.end?.calc(rect) ?: start
+            if (!inViewport(start.first, start.second, viewport)
+                || !inViewport(end.first, end.second, viewport)
+            ) {
+                return ActionResult(action, false)
+            }
+            val path = Path()
+            path.moveTo(start.first, start.second)
+            path.lineTo(end.first, end.second)
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(
+                    path, 0, args.duration.coerceIn(1L, 60_000L)
+                ))
+                .build()
+            return ActionResult(action, context.dispatchGesture(gesture, null, null))
         }
     }
 
@@ -170,7 +220,10 @@ sealed class ActionPerformer(val action: String) {
 
     companion object {
         private val allSubObjects by lazy {
-            arrayOf(ClickNode, ClickCenter, Click, LongClickNode, LongClickCenter, LongClick, Back)
+            arrayOf(
+                ClickNode, ClickCenter, Click, LongClickNode, LongClickCenter, LongClick,
+                Back, None, Swipe,
+            )
         }
 
         fun getAction(action: String?): ActionPerformer {

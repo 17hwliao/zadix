@@ -20,23 +20,29 @@ class GlobalRule(
     private val matchAnyApp = rule.matchAnyApp ?: group.matchAnyApp ?: true
     private val matchLauncher = rule.matchLauncher ?: group.matchLauncher ?: false
     private val matchSystemApp = rule.matchSystemApp ?: group.matchSystemApp ?: false
+    private val scopedApps = linkedMapOf<String, RawSubscription.RawGlobalApp>().apply {
+        (group.apps ?: emptyList()).forEach { a -> this[a.id] = a }
+        (rule.apps ?: emptyList()).forEach { child ->
+            val parent = this[child.id]
+            this[child.id] = if (parent == null) {
+                child
+            } else {
+                child.copy(
+                    enable = parent.enable,
+                    activityIds = child.activityIds ?: parent.activityIds,
+                    excludeActivityIds = child.excludeActivityIds ?: parent.excludeActivityIds,
+                    versionCode = child.versionCode ?: parent.versionCode,
+                    versionName = child.versionName ?: parent.versionName,
+                )
+            }
+        }
+    }
     val apps = mutableMapOf<String, GlobalApp>().apply {
-        (rule.apps ?: group.apps ?: emptyList()).filter { it.id == appInfo.id }.forEach { a ->
-            val enable = a.enable ?: appInfo.let {
-                if (a.excludeVersionCodes?.contains(appInfo.versionCode) == true) {
-                    return@let false
-                }
-                if (a.excludeVersionNames?.contains(appInfo.versionName) == true) {
-                    return@let false
-                }
-                a.versionCodes?.apply {
-                    return@let contains(appInfo.versionCode)
-                }
-                a.versionNames?.apply {
-                    return@let contains(appInfo.versionName)
-                }
-                null
-            } ?: true
+        scopedApps.values.filter { it.id == appInfo.id }.forEach { a ->
+            val enable = a.enable ?: (
+                (a.versionCode?.match(appInfo.versionCode) ?: true) &&
+                    (a.versionName?.match(appInfo.versionName) ?: true)
+                )
             this[a.id] = GlobalApp(
                 id = a.id,
                 enable = enable,

@@ -10,25 +10,11 @@ class AppRule(
 ) {
     val group = g.group
     val app = g.app
-    val enable = appInfo?.let {
-        if ((rule.excludeVersionCodes
-                ?: group.excludeVersionCodes)?.contains(appInfo.versionCode) == true
-        ) {
-            return@let false
-        }
-        if ((rule.excludeVersionNames
-                ?: group.excludeVersionNames)?.contains(appInfo.versionName) == true
-        ) {
-            return@let false
-        }
-        (rule.versionCodes ?: group.versionCodes)?.apply {
-            return@let contains(appInfo.versionCode)
-        }
-        (rule.versionNames ?: group.versionNames)?.apply {
-            return@let contains(appInfo.versionName)
-        }
-
-        null
+    val enable = appInfo?.let { info ->
+        val versionCode = rule.versionCode ?: group.versionCode
+        val versionName = rule.versionName ?: group.versionName
+        (versionCode?.match(info.versionCode) ?: true) &&
+            (versionName?.match(info.versionName) ?: true)
     } ?: true
     val appId = app.id
     private val activityIds = getFixActivityIds(app.id, rule.activityIds ?: group.activityIds)

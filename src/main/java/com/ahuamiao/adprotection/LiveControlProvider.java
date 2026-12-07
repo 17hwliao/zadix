@@ -38,6 +38,7 @@ public final class LiveControlProvider extends ContentProvider {
         runtime.listen(this::notifyClients);
         new Thread(() -> {
             StartupSourceStore.load(context);
+            invalidateCatalog();
             notifyClients();
         }, "load-startup-source").start();
         return true;
@@ -63,6 +64,10 @@ public final class LiveControlProvider extends ContentProvider {
     private synchronized RuleCatalog catalog() {
         if (catalog == null) catalog = new RuleCatalog(context, runtime);
         return catalog;
+    }
+
+    private synchronized void invalidateCatalog() {
+        if (catalog != null) catalog.invalidate();
     }
 
     private Bundle chooseOpening(Bundle args) {
@@ -100,6 +105,7 @@ public final class LiveControlProvider extends ContentProvider {
         Bundle reply = new Bundle();
         try {
             var installed = StartupSourceStore.install(context, file);
+            invalidateCatalog();
             reply.putString("message", "已导入资料包 · " + installed.description());
             notifyClients();
         } catch (Exception error) {
