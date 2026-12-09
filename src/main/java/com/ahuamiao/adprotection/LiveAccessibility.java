@@ -336,6 +336,7 @@ public final class LiveAccessibility extends AccessibilityService {
                     boolean accepted = sourceSession.submit(match, this, root);
                     if (accepted) {
                         runtime.record(window.packageName(), match.id(), "已提交 · 结果未确认");
+                        skipBanner.show();
                         if (observedNetdiskAd) beginCloseCheck(window, match.id(), work);
                     }
                     return accepted;
@@ -617,8 +618,11 @@ public final class LiveAccessibility extends AccessibilityService {
                     : target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
             if (pass != null) pass.receipt(accepted);
             runtime.record(window.packageName(), verified.ruleId(), "规则命中");
-            if (accepted && (FIXTURE.equals(window.packageName()) || isNetdiskConfirmationWindow(window))) {
-                beginCloseCheck(window, verified.ruleId(), work);
+            if (accepted) {
+                skipBanner.show();
+                if (FIXTURE.equals(window.packageName()) || isNetdiskConfirmationWindow(window)) {
+                    beginCloseCheck(window, verified.ruleId(), work);
+                }
             }
             runtime.record(window.packageName(), verified.ruleId(), accepted ? "已提交 · 结果未确认" : "点击未获接受");
             return accepted;
@@ -708,7 +712,6 @@ public final class LiveAccessibility extends AccessibilityService {
         if (window.equals(confirmedCloseWindow)) return;
         confirmedCloseWindow = window;
         runtime.record(window.packageName(), rule, "已确认广告关闭");
-        skipBanner.show();
     }
 
     private static String instance(Window window) {
