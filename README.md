@@ -11,7 +11,7 @@
   <a href="#开始使用">开始使用</a> ·
   <a href="#界面预览">界面预览</a> ·
   <a href="#技术栈">技术栈</a> ·
-  <a href="LICENSE">GPL-3.0</a>
+  <a href="#数据和许可">自有代码 Apache-2.0 · 引擎 GPL-3.0</a>
 </p>
 
 ## 下载
@@ -70,4 +70,6 @@ node preview.cjs 4173
 
 规则资料、设备应用列表与开关在本机处理。主动检查更新会访问本项目的 GitHub Releases。资料包经手动选择后导入或导出。
 
-项目按 [GPL-3.0](LICENSE) 分发。第三方来源见[源码声明](source-engine/THIRD_PARTY_NOTICES.md)。
+17hwliao 有权单独授权的原创代码采用 [Apache-2.0](LICENSE)。从 GKD 移植的 [source-engine](source-engine/) 及其衍生修改继续采用 [GPL-3.0](source-engine/LICENSE)，来源见[源码声明](source-engine/THIRD_PARTY_NOTICES.md)。
+
+当前 APK 编译并链接了该引擎。分发包含该引擎的完整应用时，须按 GPL-3.0 提供相应源码并保留许可声明。单独复用独立的 Apache-2.0 代码时，须排除该引擎及其衍生代码。
