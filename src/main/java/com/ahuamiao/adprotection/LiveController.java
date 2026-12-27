@@ -5,7 +5,7 @@ import java.util.function.Supplier;
 
 /** The only gate for starting accessibility queries and submitting actions. */
 final class LiveController {
-    enum Phase { PERMISSION, PAUSED, STARTING, PAUSING, RUNNING, CLEANING, RECOVERY }
+    enum Phase { PERMISSION, PAUSED, STARTING, PAUSING, RUNNING, RECOVERY }
     enum Failure { NONE, DISCONNECTED, RULES, TIMEOUT, STORAGE }
     record Request(long connection, long generation, boolean start) {}
     record Work(long connection, long generation, long window) {}
@@ -15,8 +15,6 @@ final class LiveController {
     private boolean permission;
     private boolean rulesReady;
     private boolean running;
-    private boolean cleanup;
-    private boolean uncertainCleanup;
     private long sequence;
     private long connection;
     private long generation;
@@ -51,29 +49,9 @@ final class LiveController {
         if (desired == enabled && transitionFailure == Failure.NONE) return;
         desired = enabled;
         restart();
-        if (!enabled && permission && connection != 0 && !cleanup && !uncertainCleanup) {
+        if (!enabled && permission && connection != 0) {
             pending = new Request(connection, generation, false);
         }
-    }
-
-    synchronized boolean beginCleanup() {
-        if (cleanup || uncertainCleanup) return false;
-        cleanup = true;
-        invalidate();
-        return true;
-    }
-
-    synchronized void finishCleanup(boolean mayStillRun) {
-        cleanup = false;
-        uncertainCleanup(mayStillRun);
-        if (!mayStillRun) restart();
-    }
-
-    synchronized void uncertainCleanup(boolean mayStillRun) {
-        if (uncertainCleanup == mayStillRun) return;
-        uncertainCleanup = mayStillRun;
-        if (mayStillRun) invalidate();
-        else restart();
     }
 
     synchronized Request pending() { return pending; }
@@ -126,7 +104,6 @@ final class LiveController {
 
     synchronized Status status() {
         if (!permission) return new Status(Phase.PERMISSION, Failure.NONE, desired);
-        if (cleanup || uncertainCleanup) return new Status(Phase.CLEANING, Failure.NONE, desired);
         if (transitionFailure != Failure.NONE) return new Status(Phase.RECOVERY, transitionFailure, desired);
         if (pending != null) return new Status(pending.start() ? Phase.STARTING : Phase.PAUSING, Failure.NONE, desired);
         if (running) return new Status(Phase.RUNNING, Failure.NONE, desired);
@@ -144,7 +121,7 @@ final class LiveController {
 
     private void restart() {
         invalidate();
-        if (permission && desired && connection != 0 && rulesReady && !cleanup && !uncertainCleanup) {
+        if (permission && desired && connection != 0 && rulesReady) {
             pending = new Request(connection, generation, true);
         }
     }

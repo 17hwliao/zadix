@@ -6,6 +6,10 @@ const root = path.join(__dirname, 'src/main/assets/zadix');
 const files = new Map([
   ['/', ['index.html', 'text/html']],
   ['/index.html', ['index.html', 'text/html']],
+  ['/tokens.css', ['tokens.css', 'text/css']],
+  ['/route-transition.css', ['route-transition.css', 'text/css']],
+  ['/route-transition.js', ['route-transition.js', 'application/javascript']],
+  ['/folded-frame.js', ['folded-frame.js', 'application/javascript']],
   ['/style.css', ['style.css', 'text/css']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/rules.js', ['rules.js', 'text/javascript']],

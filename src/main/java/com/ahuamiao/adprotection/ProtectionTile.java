@@ -7,7 +7,7 @@ import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 
 public final class ProtectionTile extends TileService {
-    static final String LABEL = "实时跳过";
+    static final String LABEL = "Zadix 跳过";
     private LiveRuntime runtime;
     private final Runnable refresh = this::render;
 
@@ -63,14 +63,13 @@ public final class ProtectionTile extends TileService {
     }
 
     private static String colorOsLabel(LiveController.Status status) {
-        if (!"PKR110".equals(Build.MODEL) || !"PKR110_16.0.10.500(CN01)".equals(Build.DISPLAY)) return LABEL;
+        if (!"PKR110".equals(Build.MODEL)) return LABEL;
         return switch (status.phase()) {
-            case PAUSED -> "跳过暂停";
-            case RUNNING -> "跳过运行";
-            case PERMISSION -> "跳过授权";
-            case RECOVERY -> status.failure() == LiveController.Failure.DISCONNECTED ? "跳过连接" : "跳过待查";
-            case STARTING, PAUSING -> "跳过切换";
-            case CLEANING -> "跳过清理";
+            case PAUSED -> "Zadix 暂停";
+            case RUNNING -> "Zadix 运行";
+            case PERMISSION -> "Zadix 授权";
+            case RECOVERY -> status.failure() == LiveController.Failure.DISCONNECTED ? "Zadix 重连" : "Zadix 待查";
+            case STARTING, PAUSING -> "Zadix 切换";
         };
     }
 }

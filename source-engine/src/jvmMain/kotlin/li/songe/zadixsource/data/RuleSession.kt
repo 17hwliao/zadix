@@ -66,20 +66,20 @@ class RuleSession(private val clock: java.util.function.LongSupplier) {
         now() - rule.matchChangedTime in 0..OPENING_LIMIT_MS
 
     fun nextWake(): Long {
-        val rules = active.filter { !it.isOpening || inOpening(it) }
+        val rules = active.filter { it.isOpening && inOpening(it) }
         if (rules.isEmpty()) return -1
         val time = now()
         val deadlines = rules.mapNotNull { rule ->
-            when (rule.status) {
+            val deadline = when (rule.status) {
                 RuleStatus.Status3 -> rule.matchChangedTime + rule.matchDelay
                 RuleStatus.Status6 -> rule.actionDelayTriggerTime + rule.actionDelay
                 RuleStatus.StatusOk, RuleStatus.Status5 ->
-                    if (!rule.isOpening) time + 1000
-                    else if (rule.checkForced() || time - rule.matchChangedTime < 5000 ||
-                        lastAcceptedAt?.let { time - it < 3000 } == true) time + 300
+                    if (rule.checkForced() || time - rule.matchChangedTime < 5000) time + 200
+                    else if (lastAcceptedAt?.let { time - it < 3000 } == true) time + 250
                     else null
                 else -> null
             }
+            deadline?.takeIf { it <= rule.matchChangedTime + OPENING_LIMIT_MS }
         }
         return deadlines.minOrNull()?.let { (it - time).coerceAtLeast(1L) } ?: -1
     }

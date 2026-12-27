@@ -59,17 +59,12 @@ class StartupProfile private constructor(
     private fun RawSubscription.RawGroupProps.startup() =
         name.startsWith("开屏广告") && valid
 
-    private fun RawSubscription.RawGroupProps.executable() =
-        valid && (name.startsWith("开屏广告") || name.startsWith("全屏广告") || name.startsWith("局部广告") || name.startsWith("分段广告"))
+    private fun RawSubscription.RawGroupProps.executable() = startup()
 
     private fun RawSubscription.RawGroupProps.defaultEnable() = enable ?: true
 
     private fun RawSubscription.RawGroupProps.appDefaultEnable(categoryEnable: Boolean?) =
-        if (name.startsWith("全屏广告") || name.startsWith("局部广告") || name.startsWith("分段广告")) {
-            true
-        } else {
-            categoryEnable ?: defaultEnable()
-        }
+        categoryEnable ?: defaultEnable()
 
     fun supportsOpening(app: AppInfo): Boolean =
         compile(app, RuleSession { 0L }).any { it.isOpening && it.matchActivity(app.id, null) }

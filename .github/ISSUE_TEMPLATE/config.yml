@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 文档与常见问题（FAQ）
+    url: https://github.com/17hwliao/zadix#faq
+    about: 查看 Zadix 快速上手、磁贴授权与常见问题
+  - name: 获取最新稳定版本
+    url: https://github.com/17hwliao/zadix/releases/latest
+    about: 查看版本变更说明与 SHA-256 校验文件

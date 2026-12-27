@@ -1,0 +1,81 @@
+.pf-route-mask {
+  grid-area: main;
+  position: relative;
+  z-index: 50;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+.pf-route-mask.is-active {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.pf-route-mask__blade {
+  position: absolute;
+  inset: -4% -34%;
+  transform: translate3d(125%, 0, 0) skewX(-14deg);
+  background:
+    linear-gradient(
+      90deg,
+      var(--pf-border) 0 3px,
+      var(--pf-primary) 3px 26px,
+      var(--pf-border) 26px 29px,
+      var(--pf-accent) 29px 39px,
+      var(--pf-border) 39px 42px,
+      transparent 42px calc(100% - 29px),
+      var(--pf-border) calc(100% - 29px) calc(100% - 26px),
+      var(--pf-primary) calc(100% - 26px) calc(100% - 3px),
+      var(--pf-border) calc(100% - 3px) 100%
+    ),
+    radial-gradient(var(--pf-dot) 1px, transparent 1.4px) 0 0 / 9px 9px,
+    var(--pf-ground);
+  will-change: transform;
+}
+
+.pf-route-mask[data-dir="-1"] .pf-route-mask__blade {
+  transform: translate3d(-125%, 0, 0) skewX(-14deg);
+}
+
+.pf-route-mask.is-covering .pf-route-mask__blade {
+  transform: translate3d(0%, 0, 0) skewX(-14deg);
+  transition: transform 110ms cubic-bezier(0.32, 0, 0.2, 1);
+}
+
+.pf-route-mask.is-leaving .pf-route-mask__blade {
+  transform: translate3d(-125%, 0, 0) skewX(-14deg);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pf-route-mask[data-dir="-1"].is-leaving .pf-route-mask__blade {
+  transform: translate3d(125%, 0, 0) skewX(-14deg);
+}
+
+.page.pf-page-enter {
+  animation: pf-page-settle-fwd 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.page.pf-page-enter[data-enter-dir="-1"] {
+  animation-name: pf-page-settle-back;
+}
+
+@keyframes pf-page-settle-fwd {
+  from { opacity: 0.25; transform: translate3d(14px, 0, 0); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes pf-page-settle-back {
+  from { opacity: 0.25; transform: translate3d(-14px, 0, 0); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-route-mask {
+    display: none;
+  }
+  .page.pf-page-enter {
+    animation: none;
+  }
+}

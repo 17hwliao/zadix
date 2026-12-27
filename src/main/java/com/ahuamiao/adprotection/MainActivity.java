@@ -38,7 +38,7 @@ import org.json.JSONObject;
 public final class MainActivity extends Activity {
     private static final String ORIGIN = "https://zadix.local";
     private static final String PAGE = ORIGIN + "/index.html";
-    private static final int BACKGROUND = 0xff03050a;
+    private static final int BACKGROUND = 0xffeef1f5;
     private static final String RELEASES = "https://github.com/" + BuildConfig.RELEASE_REPOSITORY + "/releases";
     private static final String RELEASE_API = "https://api.github.com/repos/" + BuildConfig.RELEASE_REPOSITORY
             + "/releases?per_page=20";
@@ -48,6 +48,10 @@ public final class MainActivity extends Activity {
     private record Asset(String path, String mime, String encoding) {}
     private static final Map<String,Asset> ASSETS = Map.ofEntries(
             Map.entry("/index.html", new Asset("index.html", "text/html", "utf-8")),
+            Map.entry("/tokens.css", new Asset("tokens.css", "text/css", "utf-8")),
+            Map.entry("/route-transition.css", new Asset("route-transition.css", "text/css", "utf-8")),
+            Map.entry("/route-transition.js", new Asset("route-transition.js", "application/javascript", "utf-8")),
+            Map.entry("/folded-frame.js", new Asset("folded-frame.js", "application/javascript", "utf-8")),
             Map.entry("/style.css", new Asset("style.css", "text/css", "utf-8")),
             Map.entry("/app.js", new Asset("app.js", "application/javascript", "utf-8")),
             Map.entry("/rules.js", new Asset("rules.js", "application/javascript", "utf-8")),
@@ -69,6 +73,8 @@ public final class MainActivity extends Activity {
     private boolean refreshAgain;
     private boolean changing;
     private boolean rulesBusy;
+    private String pendingRulesMessage;
+    private boolean pendingRulesError;
     private boolean updating;
 
     @Override public void onCreate(Bundle saved) {
@@ -87,7 +93,7 @@ public final class MainActivity extends Activity {
             if (controller != null) {
                 int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                controller.setSystemBarsAppearance(0, lightBars);
+                controller.setSystemBarsAppearance(lightBars, lightBars);
             }
             return insets;
         });
@@ -95,6 +101,7 @@ public final class MainActivity extends Activity {
         web.setBackgroundColor(BACKGROUND);
         var settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
@@ -128,6 +135,11 @@ public final class MainActivity extends Activity {
                     }
                 });
                 view.postWebMessage(new WebMessage("zadix-ready", new WebMessagePort[]{pair[1]}), Uri.parse(ORIGIN));
+                if (pendingRulesMessage != null) {
+                    post("rules", "message", pendingRulesMessage, "error", pendingRulesError);
+                    pendingRulesMessage = null;
+                    pendingRulesError = false;
+                }
             }
         });
         frame.addView(web);
@@ -135,8 +147,12 @@ public final class MainActivity extends Activity {
         web.loadUrl(PAGE);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                () -> web.evaluateJavascript("typeof zadixBack === 'function' && zadixBack()",
-                        handled -> { if (!"true".equals(handled)) finish(); }));
+                this::handleBack);
+    }
+
+    private void handleBack() {
+        web.evaluateJavascript("typeof zadixBack === 'function' && zadixBack()",
+                handled -> { if (!"true".equals(handled)) finish(); });
     }
 
     private static boolean trusted(Uri url) {
@@ -186,9 +202,6 @@ public final class MainActivity extends Activity {
             case "share" -> export(false);
             case "save" -> export(true);
             case "update" -> checkUpdate();
-            case "releases" -> openLink(RELEASES);
-            case "cleanup" -> launch(new Intent(this, SystemCleanupActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), "无法打开系统清理");
             default -> {
                 if (name.startsWith("release:") && name.substring(8).matches(TAG)) {
                     openLink(RELEASES + "/tag/" + name.substring(8));
@@ -294,11 +307,11 @@ public final class MainActivity extends Activity {
                     ProtectionTile.LABEL, Icon.createWithResource(this, R.drawable.shield), getMainExecutor(), code -> {
                         boolean added = code == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED
                                 || code == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED;
-                        post("notice", "message", added ? "「实时跳过」磁贴已添加"
-                                : "可在控制中心的编辑页手动添加「实时跳过」");
+                        post("notice", "message", added ? "「Zadix 跳过」磁贴已添加"
+                                : "可在控制中心的编辑页手动添加「Zadix 跳过」");
                     });
         } catch (RuntimeException unavailable) {
-            post("notice", "message", "请在控制中心的编辑页手动添加「实时跳过」");
+            post("notice", "message", "请在控制中心的编辑页手动添加「Zadix 跳过」");
         }
     }
 
@@ -389,7 +402,13 @@ public final class MainActivity extends Activity {
 
     private void rulesResult(String message, boolean error) {
         rulesBusy = false;
-        post("rules", "message", message == null ? "规则操作结果暂不可用。" : message, "error", error);
+        String result = message == null ? "规则操作结果暂不可用。" : message;
+        if (ui == null) {
+            pendingRulesMessage = result;
+            pendingRulesError = error;
+        } else {
+            post("rules", "message", result, "error", error);
+        }
     }
 
     private boolean launch(Intent intent, String failure) {
@@ -403,7 +422,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openLink(String link) {
-        launch(new Intent(Intent.ACTION_VIEW, Uri.parse(link)), "没有可打开发布记录的浏览器");
+        launch(new Intent(Intent.ACTION_VIEW, Uri.parse(link)), "没有可打开更新链接的浏览器");
     }
 
     private void checkUpdate() {
@@ -422,33 +441,36 @@ public final class MainActivity extends Activity {
                 int status = connection.getResponseCode();
                 if (status != 200) {
                     result = json("type", "update", "error", status == 403 || status == 429
-                            ? "GitHub 暂时限制了查询，请稍后重试。" : "暂时无法读取发布记录。");
+                            ? "GitHub 暂时限制了查询，请稍后重试。" : "暂时无法读取更新信息。");
                 } else try (var input = connection.getInputStream()) {
                     byte[] bytes = input.readNBytes(524289);
-                    if (bytes.length > 524288) throw new IOException("发布记录超出读取限制。");
-                    var releases = new JSONArray(new String(bytes, StandardCharsets.UTF_8));
-                    var tags = new JSONArray();
-                    for (int i = 0; i < releases.length(); i++) {
-                        var release = releases.getJSONObject(i);
-                        String tag = release.optString("tag_name");
-                        if (tag.matches(TAG) && !release.optBoolean("prerelease") && !release.optBoolean("draft")) {
-                            var assets = new JSONArray();
-                            var published = release.optJSONArray("assets");
-                            for (int j = 0; published != null && j < published.length(); j++) {
-                                var asset = published.optJSONObject(j);
-                                if (asset != null && "uploaded".equals(asset.optString("state"))) {
-                                    assets.put(json("name", asset.optString("name"), "state", "uploaded"));
+                    if (bytes.length > 524288) {
+                        result = json("type", "update", "error", "更新信息超出读取限制。");
+                    } else {
+                        var releases = new JSONArray(new String(bytes, StandardCharsets.UTF_8));
+                        var tags = new JSONArray();
+                        for (int i = 0; i < releases.length(); i++) {
+                            var release = releases.getJSONObject(i);
+                            String tag = release.optString("tag_name");
+                            if (tag.matches(TAG) && !release.optBoolean("prerelease") && !release.optBoolean("draft")) {
+                                var assets = new JSONArray();
+                                var published = release.optJSONArray("assets");
+                                for (int j = 0; published != null && j < published.length(); j++) {
+                                    var asset = published.optJSONObject(j);
+                                    if (asset != null && "uploaded".equals(asset.optString("state"))) {
+                                        assets.put(json("name", asset.optString("name"), "state", "uploaded"));
+                                    }
                                 }
+                                tags.put(json("tag_name", tag, "assets", assets));
                             }
-                            tags.put(json("tag_name", tag, "assets", assets));
                         }
+                        result = json("type", "update", "releases", tags);
                     }
-                    result = json("type", "update", "releases", tags);
                 }
             } catch (java.net.SocketTimeoutException error) {
                 result = json("type", "update", "error", "检查更新超时，请重试。");
             } catch (IOException | JSONException error) {
-                result = json("type", "update", "error", "无法检查更新，请检查网络或打开 GitHub 查看。");
+                result = json("type", "update", "error", "无法检查更新，请检查网络后重试。");
             } finally {
                 if (connection != null) connection.disconnect();
             }

@@ -79,30 +79,31 @@ public class StartupSourceProfileTest {
         assertFalse(profile.supportsOpening(new AppInfo("paused.app", 3, "3", false, false)));
     }
 
-    @Test public void executesAppFullscreenAndPartialGroupsButKeepsGlobalDefaults() {
+    @Test public void ignoresNonOpeningGroupsWhileRecordingTheirCategories() {
         var profile = StartupProfile.readSource("""
                 {"sources":[{"id":101,"order":0}],"groups":[],"categories":[]}
                 """, List.of("""
                 {id:101,name:'Active',version:1,
                  globalGroups:[
                    {key:0,name:'全屏广告-全局默认',rules:[{matches:'[text="全局关闭"]'}]},
-                   {key:1,name:'全屏广告-全局显式关闭',enable:false,
-                    rules:[{matches:'[text="全局禁用"]'}]}
+                   {key:1,name:'局部广告-全局视频卡片',rules:[{matches:'[text="关闭广告"]'}]},
+                   {key:2,name:'开屏广告-全局',rules:[{matches:'[text*="跳过"]'}]}
                  ],
                  apps:[{id:'sample.app',groups:[
                    {key:0,name:'全屏广告-默认',rules:[{matches:'[text="全屏关闭"]'}]},
-                   {key:1,name:'全屏广告-显式关闭',enable:false,rules:[{matches:'[text="全屏禁用"]'}]},
-                   {key:2,name:'局部广告-默认',rules:[{matches:'[text="局部关闭"]'}]},
-                   {key:3,name:'分段广告-反馈菜单',rules:[{matches:'[text="分段关闭"]'}]}
+                   {key:1,name:'局部广告-视频占格',rules:[{matches:'[text="局部关闭"]'}]},
+                   {key:2,name:'分段广告-反馈菜单',rules:[{matches:'[text="分段关闭"]'}]},
+                   {key:3,name:'开屏广告-应用',rules:[{matches:'[vid="skip"]'}]}
                  ]}]}
                 """));
+        assertEquals(Set.of("opening", "fullscreen", "partial", "inline"), profile.getAppCategories().get(APP.getId()));
         var session = new RuleSession(() -> 4000L);
         session.foreground(profile, APP, "sample.app.Files", 4000L);
-        assertEquals(Set.of("global:0", "app:0", "app:1", "app:2", "app:3"), session.getActiveRules().stream()
+        assertEquals(Set.of("global:2", "app:3"), session.getActiveRules().stream()
                 .map(rule -> rule.getType() + ":" + rule.getG().getGroup().getKey())
                 .collect(Collectors.toSet()));
-        assertFalse(session.opening());
-        assertEquals(1000, session.nextWake());
+        assertTrue(session.opening());
+        assertEquals(200, session.nextWake());
     }
 
     @Test public void supportsUpstreamActionsAndConditions() {
@@ -243,14 +244,30 @@ public class StartupSourceProfileTest {
         var session = new RuleSession(clock::get);
         session.foreground(read("[]", "[]", List.of(SOURCE)), APP, "sample.app.Opening", clock.get());
         assertTrue(session.opening());
-        assertEquals(300, session.nextWake());
+        assertEquals(200, session.nextWake());
         clock.addAndGet(15_001);
         assertFalse(session.opening());
+        assertEquals(-1, session.nextWake());
         session.clear();
         assertEquals(-1, session.nextWake());
     }
 
-    @Test public void keepsPopupScanningAfterOpeningExpiresAndReopensAfterForegroundReset() {
+    @Test public void skipsWakeBeyondOpeningLimit() {
+        var profile = StartupProfile.readSource("""
+                {"sources":[{"id":101,"order":0}],"groups":[],"categories":[]}
+                """, List.of("""
+                {id:101,name:'Delayed',version:1,apps:[{id:'sample.app',groups:[
+                  {key:0,name:'开屏广告',matchDelay:20000,rules:[{matches:'[vid="skip"]'}]}
+                ]}]}
+                """));
+        var session = new RuleSession(() -> 4000L);
+        session.foreground(profile, APP, "sample.app.Opening", 4000L);
+        assertTrue(session.opening());
+        assertEquals(20000, session.getActiveRules().get(0).getMatchDelay());
+        assertEquals(-1, session.nextWake());
+    }
+
+    @Test public void stopsPollingAfterOpeningExpiresAndReopensAfterForegroundReset() {
         var profile = StartupProfile.readSource("""
                 {"sources":[{"id":101,"order":0}],"groups":[],"categories":[]}
                 """, List.of("""
@@ -263,17 +280,15 @@ public class StartupSourceProfileTest {
         var clock = new AtomicLong(4000);
         var session = new RuleSession(clock::get);
         session.foreground(profile, APP, "sample.app.A", clock.get());
-        var popup = session.getActiveRules().stream().filter(rule -> rule.getG().getGroup().getKey() == 1).toList();
-        assertFalse(popup.get(1).getStatus().getOk());
-        popup.get(0).trigger();
-        assertTrue(popup.get(1).getStatus().getOk());
+        assertEquals(1, session.getActiveRules().size());
+        assertTrue(session.opening());
         clock.addAndGet(16_000);
         assertFalse(session.opening());
-        assertEquals(1000, session.nextWake());
+        assertEquals(-1, session.nextWake());
         session.clear();
         session.foreground(profile, APP, "sample.app.A", clock.get());
         assertTrue(session.opening());
-        assertFalse(session.getActiveRules().get(2).getStatus().getOk());
+        assertEquals(200, session.nextWake());
     }
 
     @Test public void startsMiniAppOpeningWhenEnteringItsActivityAfterLongHostSession() throws IOException {
@@ -285,7 +300,7 @@ public class StartupSourceProfileTest {
         assertFalse(session.opening());
         session.foreground(profile, APP, "sample.app.Opening", 4000);
         assertTrue(session.opening());
-        assertEquals(300, session.nextWake());
+        assertEquals(200, session.nextWake());
     }
 
     private static StartupProfile read(String configs, String categories, List<String> sources) throws IOException {

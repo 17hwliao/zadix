@@ -1,0 +1,33 @@
+:root {
+  color-scheme: light;
+  --pf-ground: #eef1f5;
+  --pf-surface: #ffffff;
+  --pf-raised: #f5f7fa;
+  --pf-active: #e4edff;
+  --pf-dot: #22375a20;
+  --pf-mask-seam: #1b223054;
+  --pf-text: #1b2230;
+  --pf-border: #1b2230;
+  --pf-muted: #48556b;
+  --pf-line: #bcc6d4;
+  --pf-primary: #1d4ed8;
+  --pf-on-primary: #ffffff;
+  --pf-focus: #0042bf;
+  --pf-accent: #0f766e;
+  --pf-accent-soft: #d6f5f0;
+  --pf-success: #11633e;
+  --pf-success-soft: #d5f6de;
+  --pf-warning: #784000;
+  --pf-warning-soft: #ffebae;
+  --pf-danger: #b4232e;
+  --pf-danger-soft: #ffe2e5;
+  --pf-font: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --pf-border-width: 2px;
+  --pf-border-width-strong: 2.5px;
+  --pf-gap: 18px;
+  --pf-panel-pad: 26px;
+  --pf-duration-feedback: 130ms;
+  --pf-shadow: 4px 4px 0 var(--pf-border);
+  --pf-cut: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+  --pf-arrow: polygon(8px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%);
+}

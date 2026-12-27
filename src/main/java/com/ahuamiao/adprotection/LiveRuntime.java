@@ -1,5 +1,6 @@
 package com.ahuamiao.adprotection;
 
+import android.Manifest;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -11,6 +12,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -29,6 +31,8 @@ final class LiveRuntime {
     private final ArrayDeque<String> results = new ArrayDeque<>();
     private LiveAccessibility service;
     private LiveController.Request scheduled;
+    private Runnable pendingQuickRestart;
+    private long quickRestartGen;
 
     static synchronized LiveRuntime get(Context context) {
         if (instance == null) instance = new LiveRuntime(context.getApplicationContext());
@@ -42,7 +46,6 @@ final class LiveRuntime {
         // The system's first grant is enough to start. A saved pause takes precedence.
         gate = new LiveController(preferences.getBoolean(DESIRED, true));
         readPermission();
-        gate.uncertainCleanup(Protection.cleanupMayStillRun(context));
         var resolver = context.getContentResolver();
         resolver.registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
                 false, new ContentObserver(main) {
@@ -87,18 +90,100 @@ final class LiveRuntime {
     }
 
     private void saveChoice(boolean desired) {
+        if (!desired) cancelQuickRestart();
         if (preferences.edit().putBoolean(DESIRED, desired).commit()) gate.choose(desired);
         else gate.storageFailed();
         dispatch();
+    }
+
+    boolean canQuickStart() {
+        return context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private static String canonicalComponent(String raw) {
+        int slash = raw.indexOf('/');
+        if (slash > 0 && raw.startsWith(".", slash + 1)) {
+            return raw.substring(0, slash + 1) + raw.substring(0, slash) + raw.substring(slash + 1);
+        }
+        return raw;
+    }
+
+    static String mergeAccessibilityService(String current, String serviceName, boolean enable) {
+        var entries = new LinkedHashMap<String, String>();
+        if (current != null && !current.isBlank()) {
+            for (String item : current.split(":")) {
+                String trimmed = item.trim();
+                if (!trimmed.isEmpty()) entries.putIfAbsent(canonicalComponent(trimmed), trimmed);
+            }
+        }
+        String key = canonicalComponent(serviceName);
+        if (enable) entries.putIfAbsent(key, serviceName);
+        else entries.remove(key);
+        return String.join(":", entries.values());
+    }
+
+    private boolean writeAccessibilityEnabled(boolean enable) {
+        if (!canQuickStart()) return false;
+        try {
+            var resolver = context.getContentResolver();
+            String own = new ComponentName(context, LiveAccessibility.class).flattenToString();
+            String current = Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            String updated = mergeAccessibilityService(current, own, enable);
+            boolean wroteList = Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, updated);
+            boolean wroteFlag = !enable || Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+            return wroteList && wroteFlag;
+        } catch (RuntimeException error) {
+            return false;
+        }
+    }
+
+    private void cancelQuickRestart() {
+        quickRestartGen++;
+        if (pendingQuickRestart != null) {
+            main.removeCallbacks(pendingQuickRestart);
+            pendingQuickRestart = null;
+        }
+    }
+
+    private boolean tryQuickStartAccessibility(boolean forceRestart) {
+        cancelQuickRestart();
+        if (!canQuickStart()) return false;
+        if (!forceRestart) return writeAccessibilityEnabled(true);
+        if (!writeAccessibilityEnabled(false)) return false;
+        final long gen = ++quickRestartGen;
+        Runnable task = () -> {
+            if (gen != quickRestartGen) return;
+            pendingQuickRestart = null;
+            if (gate.status().desired()) writeAccessibilityEnabled(true);
+            refreshPermission();
+        };
+        pendingQuickRestart = task;
+        main.postDelayed(task, 150);
+        return true;
     }
 
     /** Returns whether the caller should open system authorization after recording the user's intent. */
     boolean toggle() {
         readPermission();
         var state = gate.status();
-        boolean needsGrant = state.phase() == LiveController.Phase.PERMISSION;
-        saveChoice(needsGrant || !state.desired());
-        return needsGrant;
+        if (state.phase() == LiveController.Phase.PERMISSION) {
+            if (tryQuickStartAccessibility(false)) {
+                readPermission();
+                saveChoice(true);
+                return false;
+            }
+            saveChoice(true);
+            return true;
+        }
+        if (state.phase() == LiveController.Phase.RECOVERY
+                && state.failure() == LiveController.Failure.DISCONNECTED
+                && tryQuickStartAccessibility(true)) {
+            saveChoice(true);
+            return false;
+        }
+        saveChoice(!state.desired());
+        return false;
     }
 
     static Intent permissionSettings(Context context) {
@@ -113,17 +198,6 @@ final class LiveRuntime {
             }
         }
         return new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
-    }
-
-    boolean beginCleanup() {
-        if (!gate.beginCleanup()) return false;
-        main.post(this::dispatch);
-        return true;
-    }
-
-    void finishCleanup(boolean mayStillRun) {
-        gate.finishCleanup(mayStillRun);
-        main.post(this::dispatch);
     }
 
     void listen(Runnable listener) { listeners.add(listener); }
@@ -180,7 +254,6 @@ final class LiveRuntime {
             case STARTING -> "启动中";
             case PAUSING -> "暂停中";
             case RUNNING -> "运行中";
-            case CLEANING -> "清理中";
             case RECOVERY -> status.failure() == LiveController.Failure.DISCONNECTED ? "等待系统连接" : "需恢复";
         };
     }
@@ -191,9 +264,7 @@ final class LiveRuntime {
             case RULES -> "没有可用的实时规则。";
             case TIMEOUT -> "服务未确认本次切换，动作入口已关闭。";
             case STORAGE -> "无法保存本次选择，动作入口已关闭。";
-            case NONE -> status.phase() == LiveController.Phase.CLEANING
-                    ? "系统清理正在执行或上一条命令尚未确认结束。"
-                    : "";
+            case NONE -> "";
         };
     }
 }

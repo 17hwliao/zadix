@@ -92,10 +92,12 @@ public final class LiveControlProvider extends ContentProvider {
         Bundle result = new Bundle();
         result.putString("label", LiveRuntime.label(status));
         result.putString("phase", status.phase().name());
+        result.putString("failure", status.failure().name());
         result.putString("detail", LiveRuntime.detail(status));
         result.putString("lastResult", runtime.recentResult());
         result.putString("rules", rules == null ? "尚未导入资料包" : rules.description());
         result.putBoolean("permission", status.phase() != LiveController.Phase.PERMISSION);
+        result.putBoolean("quickStart", runtime.canQuickStart());
         result.putBoolean("desired", status.desired());
         result.putBoolean("canExport", rules != null && rules.profile() != null);
         return result;

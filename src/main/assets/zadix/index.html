@@ -3,181 +3,199 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#03050a">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self' https://api.github.com; frame-src 'none'; base-uri 'none'; object-src 'none'">
+<meta name="theme-color" content="#eef1f5">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self' https://api.github.com; frame-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'">
 <title>Zadix</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="route-transition.css">
 <link rel="stylesheet" href="style.css">
+<script src="route-transition.js" defer></script>
+<script src="folded-frame.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">跳到主要内容</a>
 <div class="shell">
   <aside class="rail">
-    <a class="brand" href="#overview" aria-label="Zadix 概览">
-      <span class="brand-mark" aria-hidden="true">Z</span>
-      <span class="brand-copy"><strong>Zadix</strong><small>AD CONTROL</small></span>
-    </a>
-    <div class="rail-signal" aria-hidden="true"><i></i><span>DEFENCE BUS</span><b>01</b></div>
+    <a class="brand" href="#overview" aria-label="Zadix 概览"><img src="favicon.svg" width="44" height="44" alt="">Zadix</a>
     <nav aria-label="主要导航">
-      <a href="#overview"><i class="icon overview" aria-hidden="true"></i><span>概览</span></a>
-      <a href="#rules"><i class="icon rules" aria-hidden="true"></i><span>规则库</span></a>
-      <a href="#guide"><i class="icon guide" aria-hidden="true"></i><span>使用指南</span></a>
-      <a href="#settings"><i class="icon settings" aria-hidden="true"></i><span>设置</span></a>
+      <a href="#overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 3 21 10V21H15V14H9V21H3Z"/></svg>概览</a>
+      <a href="#rules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8 12 3 22 8 12 13Z M2 12 12 17 22 12 M2 16 12 21 22 16"/></svg>规则库</a>
+      <a href="#guide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 4V19Q8 18 12 21Q16 18 22 19V4Q16 3 12 6V21"/></svg>使用指南</a>
+      <a href="#settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7H7M13 7H21M3 17H11M17 17H21"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></svg>设置</a>
     </nav>
-    <div class="rail-foot"><span class="version"></span><span>ANDROID / LOCAL</span></div>
+    <span class="version"></span>
   </aside>
-  <main id="main">
-    <header class="top">
-      <span class="top-label"><b>ZADIX</b><i aria-hidden="true"></i><span id="section-label">概览</span></span>
-      <span id="mode" hidden>本地验收</span>
-    </header>
-
-    <section class="page page-overview" id="overview">
+  <header class="top">
+    <span id="section-label">概览</span>
+    <span id="mode" class="badge" hidden>本地验收</span>
+    <button type="button" id="sound-toggle" class="icon" aria-pressed="true" aria-label="按钮音效">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M2 9H6L12 4V20L6 15H2Z"/>
+        <path class="waves" d="M16 8Q20 12 16 16M19 5Q26 12 19 19"/>
+        <path class="mute" d="M16 9L22 15M16 15L22 9"/>
+      </svg>
+    </button>
+  </header>
+  <main id="main" tabindex="-1">
+    <section class="page" id="overview" hidden>
       <div class="page-head">
-        <span class="eyebrow"><b>01</b> CONTROL SURFACE</span>
-        <h1>实时防护</h1>
-        <p>管理开屏广告跳过和系统快捷入口。</p>
+        <span class="number" aria-hidden="true">01</span><h1>实时防护</h1>
+        <p>自动跳过符合本机规则的开屏广告。</p>
       </div>
-      <div class="hero" id="hero">
-        <div class="hero-grid" aria-hidden="true"></div>
-        <span class="hero-index" aria-hidden="true">ZDX / 01</span>
-        <div class="rings" aria-hidden="true">
-          <span></span><span></span><span></span><span></span><span></span><b></b>
+      <section id="hero" data-pf-fold="panel" data-pf-fold-variant="0">
+        <div class="hero-copy" role="status">
+          <span class="badge" id="live-chip-text">连接中</span>
+          <h2 id="live-title">正在连接服务</h2>
+          <p id="live-detail">正在读取系统授权状态。</p>
         </div>
-        <div class="hero-content">
-          <span id="live-chip" class="status-chip" role="status"><i></i><span id="live-chip-text">正在连接</span></span>
-          <h2 id="live-title">实时跳过</h2>
-          <p id="live-detail">正在读取服务状态。</p>
-          <button id="live-action" class="primary inverse" disabled>正在连接</button>
-        </div>
-        <div class="hero-readout" aria-hidden="true">
-          <span><i></i> WINDOW WATCH</span><span><i></i> RULE ENGINE</span><span><i></i> INSTANT ACTION</span>
-        </div>
-      </div>
-
-      <div class="quick-grid">
-        <article class="card shortcut">
-          <span class="card-kicker">QUICK ACCESS / 01</span>
-          <i class="tile-icon icon settings" aria-hidden="true"></i>
-          <div><h2>下拉磁贴</h2><p>从系统控制中心开启或暂停实时跳过。</p></div>
-          <button class="quiet" data-act="tile">添加磁贴 <span aria-hidden="true">↗</span></button>
-        </article>
-        <article class="card shortcut">
-          <span class="card-kicker">RULE SET / 02</span>
-          <i class="tile-icon icon rules" aria-hidden="true"></i>
-          <div><h2>开屏规则</h2><p data-rules>正在读取规则库。</p></div>
-          <a class="quiet" href="#rules">管理规则 <span aria-hidden="true">↗</span></a>
-        </article>
-      </div>
-
-      <section class="activity">
-        <span class="activity-mark" aria-hidden="true"></span>
-        <div><span class="card-kicker">LAST EVENT</span><h2>最近动作</h2><p id="last-result">暂无动作记录</p></div>
+        <button type="button" class="primary" id="live-action" disabled aria-busy="true">正在连接</button>
+        <svg class="shield" viewBox="0 0 340 210" aria-hidden="true">
+          <defs>
+            <pattern id="dots" width="8" height="8" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.6" fill="currentColor"/></pattern>
+          </defs>
+          <path fill="#dce8ff" d="M10 150 116 70 60 73 246 10 224 49 332 32 259 112 319 107 118 202 139 161Z"/>
+          <path fill="url(#dots)" d="M18 118 153 38 173 76 298 25 276 94 321 112 203 181 76 189 123 131Z"/>
+          <g stroke="#1b2230" stroke-linejoin="round" stroke-linecap="round">
+            <path stroke-width="5" d="M50 86 159 74M10 110 118 100M83 158 141 151M92 53 169 45"/>
+            <path fill="#1b2230" stroke-width="6" d="M211 22 284 56Q267 157 175 198 112 161 124 67Z"/>
+            <path fill="#1d4ed8" stroke-width="5" d="M205 14 277 49Q262 148 170 190 106 153 118 60Z"/>
+            <path fill="#3672fb" stroke="none" d="M205 18 171 186Q112 150 121 62Z"/>
+            <path stroke="white" fill="none" stroke-width="4" d="M131 87 132 69 204 31 248 52M159 160 167 168"/>
+            <path fill="#1b2230" stroke-width="5" d="M141 106 163 85 181 108 229 61 250 78 177 151Z"/>
+            <path fill="#fff" stroke-width="4" d="M141 100 162 79 180 102 228 55 249 72 176 145Z"/>
+            <path fill="#71e2d0" stroke-width="3.5" d="M88 114 93 130 109 134 92 139 85 156 81 140 65 136 82 130Z M298 121 302 134 315 138 301 142 295 157 292 143 279 139 293 134Z"/>
+            <path fill="none" stroke-width="5" d="M285 33 298 13M296 45 320 35M300 57 318 60"/>
+          </g>
+        </svg>
       </section>
+      <div class="quick-grid">
+        <section data-pf-fold="panel" data-pf-fold-variant="1">
+          <h2><svg class="pict" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 17H22M18 13V21"/></svg>Zadix 专属磁贴</h2>
+          <p>添加到顶部控制中心，下拉一键秒启或暂停开屏跳过。</p>
+          <button type="button" class="secondary" data-act="tile">添加磁贴 ↗</button>
+        </section>
+        <section data-pf-fold="panel" data-pf-fold-variant="2">
+          <h2><svg class="pict" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8 12 3 22 8 12 13Z M2 12 12 17 22 12 M2 16 12 21 22 16"/></svg>开屏规则</h2>
+          <p data-rules>正在读取规则库。</p>
+          <a class="secondary" href="#rules">管理开屏规则 ↗</a>
+        </section>
+      </div>
+      <div class="activity-row">
+        <img class="activity-badge" src="favicon.svg" width="46" height="46" alt="">
+        <section class="activity" data-pf-fold="bubble-left" data-pf-fold-variant="0">
+          <h2>最近动作</h2><p id="last-result">暂无动作记录</p>
+        </section>
+      </div>
     </section>
 
-    <section class="page page-rules" id="rules" hidden>
+    <section class="page" id="rules" hidden>
       <div class="page-head">
-        <span class="eyebrow"><b>02</b> RULE ARCHIVE</span>
-        <h1>规则库</h1>
-        <p>按广告类型管理本机应用。</p>
+        <span class="number" aria-hidden="true">02</span><h1>规则库</h1>
+        <p>开屏广告可按应用控制，其余分类当前版本仅展示。</p>
       </div>
-      <section class="card panel category-panel" aria-label="广告分类">
-        <div class="panel-heading"><span class="card-kicker">AD TYPES</span><span>06 ARCHIVES</span></div>
-        <ul class="catalog-list">
-          <li><a href="#rules/opening"><span>开屏广告</span><span class="category-link-state">按应用控制 <b aria-hidden="true">›</b></span></a></li>
-          <li><a href="#rules/fullscreen"><span>全屏广告</span><span aria-hidden="true">›</span></a></li>
-          <li><a href="#rules/partial"><span>局部广告</span><span aria-hidden="true">›</span></a></li>
-          <li><a href="#rules/inline"><span>分段广告</span><span aria-hidden="true">›</span></a></li>
-          <li><a href="#rules/mixed"><span>综合广告</span><span aria-hidden="true">›</span></a></li>
-          <li><a href="#rules/other"><span>其他规则</span><span aria-hidden="true">›</span></a></li>
+      <a class="opening-feature" href="#rules/opening" data-pf-fold="panel" data-pf-fold-variant="1">
+        <div>
+          <span class="opening-status badge">可按应用控制</span>
+          <h2>开屏广告</h2>
+          <p>选择哪些应用跳过开屏广告。开启「实时跳过」后生效。</p>
+        </div>
+        <span class="primary">管理本机应用 ›</span>
+      </a>
+      <section class="readonly-catalog-panel" aria-label="仅展示广告分类" data-pf-fold="panel" data-pf-fold-variant="2">
+        <div class="title-row"><h2>其余广告分类</h2><span class="badge">当前版本仅展示</span></div>
+        <p>以下 5 类可查看本机匹配的应用，暂不支持单独开关。</p>
+        <ul class="readonly-list">
+          <li><a href="#rules/fullscreen">全屏广告<span>仅展示 ›</span></a></li>
+          <li><a href="#rules/partial">局部广告<span>仅展示 ›</span></a></li>
+          <li><a href="#rules/inline">分段广告<span>仅展示 ›</span></a></li>
+          <li><a href="#rules/mixed">综合广告<span>仅展示 ›</span></a></li>
+          <li><a href="#rules/other">其他规则<span>仅展示 ›</span></a></li>
         </ul>
       </section>
       <div class="quick-grid rule-actions">
-        <section class="card panel">
-          <span class="card-kicker">IMPORT / 01</span>
+        <section data-pf-fold="panel">
           <h2>导入资料包</h2>
           <p data-rules>正在读取规则库。</p>
-          <button class="primary" data-act="pick">选择 .zadixsource</button>
-          <button class="quiet" data-act="example" id="example" hidden>下载示例资料包</button>
+          <div class="actions">
+            <button type="button" class="primary" data-act="pick">选择 .zadixsource</button>
+            <button type="button" class="ghost" data-act="example" id="example" hidden>下载示例资料包</button>
+          </div>
         </section>
-        <section class="card panel">
-          <span class="card-kicker">EXPORT / 02</span>
+        <section data-pf-fold="panel" data-pf-fold-variant="1">
           <h2>打包分享</h2>
-          <p>资料包包含规则、启用状态及排除项。分享前，请确认接收方可以看到这些设置，且规则允许转发。</p>
-          <button class="secondary" data-act="share" disabled>分享资料包</button>
-          <button class="quiet" data-act="save" disabled>保存资料包</button>
+          <p>资料包包含规则、启用状态及排除项。请确认规则允许转发，再分享给可信的人。</p>
+          <div class="actions">
+            <button type="button" class="secondary" data-act="share" disabled>分享资料包</button>
+            <button type="button" class="ghost" data-act="save" disabled>保存资料包</button>
+          </div>
         </section>
       </div>
       <p id="rules-message" class="feedback" role="status"></p>
     </section>
-
-    <section class="page page-category" id="rule-category" hidden>
-      <div class="page-head">
-        <a class="quiet catalog-back" href="#rules">‹ 规则库</a>
-        <span class="eyebrow"><b>02</b> APP CONTROL</span>
-        <h1 id="category-title">本机应用</h1>
+    <section id="rule-category" class="page" hidden>
+      <header class="category-head">
+        <div class="title-row"><a class="ghost" href="#rules">‹ 规则库</a><span id="category-eyebrow"></span></div>
+        <div class="title-row"><h1 id="category-title" tabindex="-1"></h1><span class="badge" id="category-mode-chip"></span></div>
         <p id="category-state"></p>
+        <a id="category-opening-jump" class="secondary" href="#rules/opening" hidden>前往开屏广告管理 ›</a>
+      </header>
+      <div id="catalog-card" aria-label="本机应用" role="region" data-pf-fold="panel" hidden>
+        <ul id="catalog-apps"></ul>
       </div>
-      <section id="catalog-card" class="card panel category-panel" aria-label="本机应用" hidden>
-        <ul class="catalog-list" id="catalog-apps"></ul>
-      </section>
       <p id="catalog-message" class="feedback" role="status"></p>
-      <button class="quiet" id="catalog-more" hidden>加载更多</button>
+      <button type="button" id="catalog-more" class="secondary" hidden>加载更多</button>
     </section>
 
-    <section class="page page-guide" id="guide" hidden>
-      <div class="page-head">
-        <span class="eyebrow"><b>03</b> FIELD MANUAL</span>
-        <h1>使用指南</h1>
-        <p>首次使用、规则导入与日常启停。</p>
-      </div>
-      <div class="card instructions">
-        <article>
+    <section id="guide" class="page" hidden>
+      <header class="page-head">
+        <span class="number" aria-hidden="true">03</span><h1 tabindex="-1">使用指南</h1>
+        <p>从首次授权到日常启停。</p>
+      </header>
+      <div class="instructions">
+        <article data-pf-fold="panel" data-pf-fold-variant="0">
           <span class="step">01</span>
-          <div><span class="card-kicker">PERMISSION</span><h2>开启无障碍服务</h2><p>打开系统无障碍设置，在已下载的服务中选择「Zadix · 实时跳过」。按系统提示授权后返回 Zadix。</p><button class="primary" data-act="authorize">前往授权并开启</button></div>
+          <h2>开启无障碍服务</h2><p>在系统无障碍设置的已下载服务中，选择「Zadix · 实时跳过」。按提示授权后返回 Zadix。</p>
+          <button type="button" class="primary" data-act="authorize">前往授权并开启</button>
         </article>
-        <article>
+        <article data-pf-fold="panel" data-pf-fold-variant="1">
           <span class="step">02</span>
-          <div><span class="card-kicker">RULE CONTROL</span><h2>管理应用规则</h2><p>在规则库选择广告类型，就能查看本机应用。导入 .zadixsource 可补充规则。</p><a class="quiet" href="#rules">打开规则库 ↗</a></div>
+          <h2>管理应用规则</h2><p>在规则库打开「开屏广告」，逐个设置应用开关。其余分类仅展示匹配的应用。导入 .zadixsource 可补充规则。</p>
+          <a class="secondary" href="#rules">打开规则库 ↗</a>
         </article>
-        <article>
+        <article data-pf-fold="panel" data-pf-fold-variant="2">
           <span class="step">03</span>
-          <div><span class="card-kicker">QUICK SETTINGS</span><h2>把开关放到控制中心</h2><p>添加「实时跳过」磁贴后，可以从控制中心暂停或恢复。划掉界面任务后服务可继续运行，系统强行停止后请重新检查授权和状态。</p><button class="quiet" data-act="tile">添加磁贴 ↗</button></div>
+          <h2>把开关放到控制中心</h2><p>添加「Zadix 跳过」磁贴后，可从控制中心暂停或恢复。划掉界面任务后服务可继续运行，系统强行停止后请重新检查授权和状态。</p>
+          <button type="button" class="secondary" data-act="tile">添加磁贴 ↗</button>
         </article>
       </div>
     </section>
 
-    <section class="page page-settings" id="settings" hidden>
-      <div class="page-head">
-        <span class="eyebrow"><b>04</b> SYSTEM STATUS</span>
-        <h1>设置</h1>
-        <p>查看授权、版本与系统工具。</p>
-      </div>
-      <section class="card panel settings-panel">
-        <div class="panel-heading"><span class="card-kicker">SYSTEM ACCESS</span><span>LOCAL ONLY</span></div>
-        <div class="setting-row"><div><h2>无障碍授权</h2><p id="grant-state">正在读取</p></div><button class="secondary" data-act="settings">打开系统设置 ↗</button></div>
-        <div class="setting-row"><div><h2>当前版本</h2><p class="version"></p></div><button class="secondary" data-act="update">检查更新</button></div>
-        <p id="update-message" class="feedback" role="status">更新来源为 Zadix 的 GitHub Releases。</p>
-        <div class="setting-row"><div><h2>发布记录</h2><p>17hwliao / zadix</p></div><button class="quiet" data-act="releases">打开 GitHub ↗</button></div>
-        <div class="setting-row"><div><h2>系统清理</h2><p>查看设备设置与恢复记录。</p></div><button class="quiet" data-act="cleanup">打开工具 ↗</button></div>
-      </section>
-      <section class="card panel about-panel" aria-labelledby="about-title">
-        <span class="card-kicker">ABOUT / ZDX</span>
-        <h2 id="about-title">关于 Zadix</h2>
-        <p>通过 Android 无障碍识别并跳过符合规则的开屏广告。规则和应用开关保存在本机，可手动导入或分享资料包。</p>
-        <div class="about-seal" aria-hidden="true"><span>Z</span><small>LOCAL<br>DEFENCE</small></div>
-      </section>
+    <section id="settings" class="page" hidden>
+      <header class="page-head">
+        <span class="number" aria-hidden="true">04</span><h1 tabindex="-1">设置</h1>
+        <p>查看授权状态与版本更新。</p>
+      </header>
+      <article data-pf-fold="panel">
+        <div class="setting-row"><div><h2>无障碍授权</h2><p id="grant-state">正在读取</p></div><button type="button" class="secondary" data-act="settings">打开系统设置 ↗</button></div>
+        <div class="setting-row"><div><h2>快速启动权限</h2><p id="quick-start-state">正在读取</p></div><button type="button" class="secondary" data-act="quickstart">权限说明</button></div>
+        <div class="setting-row"><div><h2>当前版本</h2><p class="version"></p></div><button type="button" class="secondary" data-act="update">检查更新</button></div>
+        <p id="update-message" class="feedback" role="status">点击检查是否有可用更新。</p>
+      </article>
+      <article class="about-panel" data-pf-fold="panel" data-pf-fold-variant="2">
+        <div><h2>关于 Zadix</h2><p>通过 Android 无障碍服务识别并跳过符合规则的开屏广告。规则与应用开关保存在本机，可手动导入或分享资料包。遵循 GPL-3.0 开源协议，开屏规则引擎移植自 GKD。</p></div>
+        <img src="favicon.svg" alt="" width="88" height="88">
+      </article>
     </section>
-    <div id="notice" role="status" class="notice" hidden></div>
   </main>
+  <div id="notice" role="status" hidden></div>
 </div>
-<input type="file" id="files" accept=".zadixsource" hidden>
-<dialog id="guide-dialog" aria-labelledby="dialog-title">
-  <form method="dialog" class="dialog-form"><button aria-label="关闭" class="close" value="close">×</button></form>
-  <span class="card-kicker">SYSTEM GATE / 01</span>
-  <h2 id="dialog-title">开启实时跳过</h2><p id="dialog-copy"></p>
-  <div class="dialog-actions"><button id="dialog-confirm" class="primary">继续</button></div>
+<input type="file" id="files" aria-label="选择资料包" accept=".zadixsource" hidden>
+<dialog id="guide-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-copy">
+  <h2 id="dialog-title">开启实时跳过</h2><button type="button" id="dialog-close" class="icon" aria-label="关闭">×</button>
+  <p id="dialog-copy"></p>
+  <button type="button" id="dialog-confirm" class="primary">继续</button>
 </dialog>
-</body></html>
+</body>
+</html>

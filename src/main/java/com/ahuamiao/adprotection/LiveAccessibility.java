@@ -217,8 +217,15 @@ public final class LiveAccessibility extends AccessibilityService {
         String pkg = event.getPackageName() == null ? "" : event.getPackageName().toString();
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && windowId >= 0 && !pkg.isEmpty()) {
             String activity = event.getClassName() == null ? "" : event.getClassName().toString();
+            if (QqMiniAppSplash.ownsWindow(pkg, activity)) {
+                sourceWindow = null;
+                cancelSourceScan();
+                return;
+            }
             if (!isActivity(pkg, activity)) {
-                if (sourceWindow != null && pkg.equals(sourceWindow.packageName())) scheduleSourceScan(0);
+                if (sourceWindow != null && pkg.equals(sourceWindow.packageName()) && sourceSession.opening()) {
+                    scheduleSourceScan(0);
+                }
                 return;
             }
             if (!pkg.equals(sourceForeground)) {
@@ -248,8 +255,8 @@ public final class LiveAccessibility extends AccessibilityService {
         } else if (sourceWindow == null || !pkg.equals(sourceWindow.packageName())) {
             return;
         }
-        if (sourceWindow != null && !sourceSession.getActiveRules().isEmpty()) {
-            scheduleSourceScan(sourceSession.opening() ? 0 : 400);
+        if (sourceWindow != null && !sourceSession.getActiveRules().isEmpty() && sourceSession.opening()) {
+            scheduleSourceScan(0);
         }
     }
 
@@ -284,6 +291,7 @@ public final class LiveAccessibility extends AccessibilityService {
 
     private void scanSourceWindow() {
         sourceScanAt = -1;
+        if (!sourceSession.opening()) return;
         lastSourceScanAt = SystemClock.uptimeMillis();
         Window window = sourceWindow;
         var work = runtime.gate.work(connection);
@@ -343,7 +351,7 @@ public final class LiveAccessibility extends AccessibilityService {
                 });
                 if (BuildConfig.DEBUG) Log.i("ZadixDiag", "submit-result=" + submitted);
                 if (submitted) {
-                    scheduleSourceScan(400);
+                    scheduleSourceScan(220);
                     break;
                 }
             }
@@ -416,8 +424,9 @@ public final class LiveAccessibility extends AccessibilityService {
 
     private void scheduleSourceScan(long delay) {
         long now = SystemClock.uptimeMillis();
-        if (delay < 400 && lastSourceScanAt > 0 && now - lastSourceScanAt < 400) {
-            delay = 400 - (now - lastSourceScanAt);
+        long minInterval = sourceSession.opening() ? 180 : 400;
+        if (delay < minInterval && lastSourceScanAt > 0 && now - lastSourceScanAt < minInterval) {
+            delay = minInterval - (now - lastSourceScanAt);
         }
         long deadline = now + delay;
         if (sourceScanAt >= 0 && sourceScanAt <= deadline) return;
@@ -426,6 +435,7 @@ public final class LiveAccessibility extends AccessibilityService {
     }
 
     private boolean sourceOwns(Window window) {
+        if (QqMiniAppSplash.ownsWindow(window.packageName(), window.activity())) return false;
         var imported = StartupSourceStore.current();
         return imported != null && imported.profile() != null
                 && sourceAllowed(getPackageName(), window.packageName());

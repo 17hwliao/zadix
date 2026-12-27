@@ -1,8 +1,8 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -19,6 +19,7 @@
 
     <application android:label="Zadix" android:icon="@mipmap/zadix_launcher"
         android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true" android:excludeFromRecents="true">
             <intent-filter>
@@ -29,17 +30,11 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
         </activity>
-        <activity android:name=".SystemCleanupActivity" android:exported="false"
-            android:process=":protection" android:excludeFromRecents="true"
-            android:taskAffinity="${applicationId}.cleanup" />
-        <activity android:name=".ImportActivity" android:exported="true" android:process=":protection"
-            android:permission="android.permission.DUMP" />
-        <receiver android:name=".PairReceiver" android:exported="false" android:process=":protection" />
         <provider android:name=".LiveControlProvider" android:authorities="${applicationId}.live"
             android:exported="false" android:process=":protection" />
         <provider android:name=".RuleShareProvider" android:authorities="${applicationId}.rules"
             android:exported="false" android:grantUriPermissions="true" android:process=":protection" />
-        <service android:name=".ProtectionTile" android:label="实时跳过" android:icon="@drawable/shield"
+        <service android:name=".ProtectionTile" android:label="Zadix 跳过" android:icon="@drawable/shield"
             android:exported="true" android:process=":protection" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>

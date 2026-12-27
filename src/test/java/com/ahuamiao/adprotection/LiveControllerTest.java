@@ -101,23 +101,6 @@ public final class LiveControllerTest {
                 "android.widget.FrameLayout", 14950, 894789900));
     }
 
-    @Test public void cleanupReleasesOnlyWhenSafeAndHonorsLatestPause() {
-        long connection = start();
-        var preCleanup = gate.work(connection);
-        assertTrue(gate.beginCleanup());
-        assertFalse(gate.beginCleanup());
-        tryWork(preCleanup);
-        gate.choose(false);
-        gate.finishCleanup(true);
-        assertEquals(LiveController.Phase.CLEANING, gate.status().phase());
-        tryWork(gate.work(connection));
-        gate.uncertainCleanup(false);
-        assertEquals(LiveController.Phase.PAUSED, gate.status().phase());
-        assertNull(gate.pending());
-        assertEquals(0, queries.get());
-        assertEquals(0, clicks.get());
-    }
-
     @Test public void connectionAndPermissionLossDoNotReusePreviousRuntimeState() {
         long connection = start();
         var work = gate.work(connection);
@@ -185,5 +168,22 @@ public final class LiveControllerTest {
                 LiveController.nextSourcePoll(LiveController.RootState.UNAVAILABLE, 3, true));
         assertEquals(LiveController.PollAction.PAUSE_POLLING,
                 LiveController.nextSourcePoll(LiveController.RootState.UNAVAILABLE, 1, false));
+    }
+
+    @Test public void mergesAccessibilityServicesWithoutDisturbingOtherEntries() {
+        String own = "com.ahuamiao.adprotection/com.ahuamiao.adprotection.LiveAccessibility";
+        assertEquals(own, LiveRuntime.mergeAccessibilityService(null, own, true));
+        assertEquals("other.pkg/.Svc:" + own,
+                LiveRuntime.mergeAccessibilityService("other.pkg/.Svc", own, true));
+        assertEquals("other.pkg/.Svc:" + own,
+                LiveRuntime.mergeAccessibilityService("other.pkg/.Svc:" + own, own, true));
+        assertEquals("other.pkg/.Svc",
+                LiveRuntime.mergeAccessibilityService("other.pkg/.Svc:" + own, own, false));
+        assertEquals("", LiveRuntime.mergeAccessibilityService(own, own, false));
+        String shortName = "com.ahuamiao.adprotection/.LiveAccessibility";
+        String listed = "other.pkg/.Svc:" + shortName;
+        assertEquals(listed, LiveRuntime.mergeAccessibilityService(listed, own, true));
+        assertEquals("other.pkg/.Svc", LiveRuntime.mergeAccessibilityService(listed, own, false));
+        assertEquals("other.pkg/.Svc", LiveRuntime.mergeAccessibilityService(listed + ":" + own, shortName, false));
     }
 }
