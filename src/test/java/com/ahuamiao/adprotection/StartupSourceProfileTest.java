@@ -303,6 +303,194 @@ public class StartupSourceProfileTest {
         assertEquals(200, session.nextWake());
     }
 
+    private static StartupProfile optionalProfile() {
+        return StartupProfile.readSource("""
+                {"sources":[{"id":101,"order":0}]}
+                """, List.of("""
+                {id:101,name:'Optional',version:1,
+                 globalGroups:[{key:10,name:'局部广告',matchAnyApp:true,rules:[{matches:'[text="关闭"]'}]},
+                               {key:11,name:'全屏广告',apps:[{id:'sample.app'}],rules:[{matches:'[text="关闭"]'}]}],
+                 apps:[{id:'sample.app',groups:[
+                  {key:0,name:'开屏广告',actionMaximum:1,rules:[{matches:'[text="跳过"]'}]},
+                  {key:1,name:'全屏广告',rules:[{matches:'[text="关闭"]'}]},
+                  {key:2,name:'局部广告',rules:[
+                    {action:'click',matches:'[vid="a"]'}, {action:'clickNode',matches:'[vid="b"]'},
+                    {action:'clickCenter',matches:'[vid="c"]'}, {action:'back',matches:'[vid="d"]'},
+                    {action:'none',matches:'[vid="e"]'}, {action:'longClick',matches:'[vid="f"]'},
+                    {action:'swipe',matches:'[vid="g"]',swipeArg:{start:{left:'width*0.1',top:'height*0.5'},
+                       end:{right:'width*0.1',bottom:'height*0.5'},duration:300}},
+                    {position:{left:'width*0.5',top:'height*0.5'},matches:'[vid="h"]'}]},
+                  {key:3,name:'分段广告',rules:[{key:0,matches:'[vid="menu"]'},
+                    {key:1,preKeys:[0],matches:'[text="不感兴趣"]'}]},
+                  {key:4,name:'综合广告',rules:[{matches:'[text="关闭"]'}]},
+                  {key:5,name:'提示',rules:[{matches:'[text="关闭"]'}]}
+                 ]}]}
+                """));
+    }
+
+    @Test public void optionalCategoriesRequireExplicitConsentAndNeverCompileGlobalRules() {
+        var profile = optionalProfile();
+        var session = new RuleSession(() -> 4000L);
+        assertEquals(List.of("opening"), profile.compile(APP, session).stream().map(ResolvedRule::getCategory).toList());
+        assertTrue(profile.compile(APP, session, Set.of()).isEmpty());
+        var cats = Set.of("fullscreen", "partial", "inline", "mixed", "other");
+        var rules = profile.compile(APP, session, cats);
+        assertEquals(cats, rules.stream().map(ResolvedRule::getCategory).collect(Collectors.toSet()));
+        assertTrue(rules.stream().allMatch(rule -> rule.getType().equals("app")));
+        for (String cat : cats) assertTrue(profile.supportsCategory(APP, cat));
+        assertFalse(profile.supportsCategory(APP, "unknown"));
+        assertFalse(profile.supportsCategory(new AppInfo("tv.danmaku.bili", 1, "1", false, false), "partial"));
+    }
+
+    @Test public void optionalRulesAllowOnlySafeNodeClickActions() {
+        var profile = optionalProfile();
+        var session = new RuleSession(() -> 4000L);
+        var safe = profile.compile(APP, session, Set.of("partial"));
+        assertEquals(List.of(0, 1), safe.stream().map(ResolvedRule::getIndex).toList());
+        assertTrue(safe.stream().allMatch(ResolvedRule::isSafeNonOpeningAction));
+        assertEquals(1, profile.compile(APP, session, Set.of("fullscreen")).size());
+    }
+
+    @Test public void prunesBrokenNonOpeningPreKeyChainsWhenAnyStepIsUnsafe() {
+        var profile = StartupProfile.readSource("""
+                {"sources":[{"id":101,"order":0}],"groups":[],"categories":[]}
+                """, List.of("""
+                {id:101,name:'BrokenChains',version:1,apps:[
+                  {id:'broken.opener',groups:[
+                    {key:0,name:'分段广告-步骤二不安全',rules:[
+                      {key:0,action:'clickNode',matches:'[vid="menu"]'},
+                      {key:1,preKeys:[0],action:'clickCenter',matches:'[text="关闭"]'}
+                    ]}
+                  ]},
+                  {id:'broken.follower',groups:[
+                    {key:0,name:'分段广告-步骤一不安全',rules:[
+                      {key:0,position:{left:'width*0.5',top:'height*0.5'},matches:'[vid="menu"]'},
+                      {key:1,preKeys:[0],action:'clickNode',matches:'[text="关闭"]'}
+                    ]}
+                  ]},
+                  {id:'sample.app',groups:[
+                    {key:0,name:'分段广告-完整安全链',rules:[
+                      {key:0,action:'clickNode',matches:'[vid="menu"]'},
+                      {key:1,preKeys:[0],action:'clickNode',matches:'[text="不感兴趣"]'}
+                    ]}
+                  ]}
+                ]}
+                """));
+        var openerApp = new AppInfo("broken.opener", 1, "1", false, false);
+        var followerApp = new AppInfo("broken.follower", 1, "1", false, false);
+        assertTrue(profile.compile(openerApp, new RuleSession(() -> 4000L), Set.of("inline")).isEmpty());
+        assertFalse(profile.supportsCategory(openerApp, "inline"));
+        assertTrue(profile.compile(followerApp, new RuleSession(() -> 4000L), Set.of("inline")).isEmpty());
+        assertFalse(profile.supportsCategory(followerApp, "inline"));
+        assertEquals(2, profile.compile(APP, new RuleSession(() -> 4000L), Set.of("inline")).size());
+        assertTrue(profile.supportsCategory(APP, "inline"));
+    }
+
+    @Test public void nonOpeningOptInOverridesUpstreamDefaultOffCategoryWhileHonoringGroupDisable() {
+        var profile = StartupProfile.readSource("""
+                {"sources":[{"id":101,"order":0}],
+                 "groups":[{"subsItemId":101,"type":2,"appId":"sample.app","groupKey":2,"enable":false}],
+                 "categories":[{"subsItemId":101,"categoryKey":1,"enable":false}]}
+                """, List.of("""
+                {id:101,name:'UpstreamGkd',version:1,
+                 categories:[
+                   {key:0,name:'开屏广告',enable:true},
+                   {key:1,name:'全屏广告',enable:false}
+                 ],
+                 apps:[{id:'sample.app',groups:[
+                   {key:0,name:'全屏广告-正常弹窗',rules:[{matches:'[text="关闭"]'}]},
+                   {key:1,name:'全屏广告-作者默认禁用',enable:false,rules:[{matches:'[text="跳过"]'}]},
+                   {key:2,name:'全屏广告-配置显式禁用',rules:[{matches:'[text="取消"]'}]}
+                 ]}]}
+                """));
+        var rules = profile.compile(APP, new RuleSession(() -> 4000L), Set.of("fullscreen"));
+        assertEquals(List.of(0), rules.stream().map(r -> r.getG().getGroup().getKey()).toList());
+        assertTrue(profile.supportsCategory(APP, "fullscreen"));
+    }
+
+    @Test public void followUpIsSingleUseAndExpiresOnTimeoutActivityOrPolicyChange() {
+        var clock = new AtomicLong(4000);
+        var session = new RuleSession(clock::get);
+        var profile = optionalProfile();
+        var cats = Set.of("inline");
+        session.foreground(profile, APP, "A", 4000, cats);
+        var first = session.getActiveRules().get(0);
+        var second = session.getActiveRules().get(1);
+        assertFalse(second.getStatus().getOk());
+        first.trigger();
+        session.foreground(profile, APP, "A", 4000, cats);
+        assertTrue(session.hasActivePreKeyChain());
+        assertEquals(250, session.nextNonOpeningWake());
+        clock.addAndGet(3000);
+        assertTrue(second.getStatus().getOk());
+        second.trigger();
+        assertFalse(session.hasActivePreKeyChain());
+        assertEquals(-1, session.nextNonOpeningWake());
+        first.trigger();
+        clock.addAndGet(3001);
+        assertFalse(second.getStatus().getOk());
+        assertEquals(-1, session.nextNonOpeningWake());
+        first.trigger();
+        session.foreground(profile, APP, "B", 4000, cats);
+        assertFalse(second.getStatus().getOk());
+        first.trigger();
+        session.foreground(profile, APP, "B", 4000, Set.of("inline", "mixed"));
+        assertFalse(session.hasActivePreKeyChain());
+        session.getActiveRules().get(0).trigger();
+        session.clear();
+        assertFalse(session.hasActivePreKeyChain());
+    }
+
+    @Test public void changingOptionalCategoriesPreservesOpeningStateAndIdleHasNoWake() {
+        var clock = new AtomicLong(4000);
+        var session = new RuleSession(clock::get);
+        var profile = optionalProfile();
+        session.foreground(profile, APP, "A", 4000);
+        var opening = session.getActiveRules().get(0);
+        opening.trigger();
+        clock.addAndGet(12_000);
+        session.foreground(profile, APP, "A", 4000, Set.of("opening", "fullscreen"));
+        assertTrue(session.getActiveRules().contains(opening));
+        assertEquals(4000, opening.getMatchChangedTime());
+        assertFalse(opening.getStatus().getOk());
+        assertEquals(-1, session.nextNonOpeningWake());
+        clock.addAndGet(3001);
+        session.foreground(profile, APP, "A", 4000);
+        assertTrue(session.getActiveRules().contains(opening));
+        assertFalse(session.opening());
+        session.foreground(profile, APP, "A", 4000, Set.of("fullscreen"));
+        assertEquals(1, session.getActiveRules().size());
+        assertEquals("fullscreen", session.getActiveRules().get(0).getCategory());
+        assertEquals(-1, session.nextWake());
+    }
+
+    @Test public void delayAndForcedWindowsAreBoundedEvenForLongSourceDurations() {
+        var clock = new AtomicLong(4000);
+        var session = new RuleSession(clock::get);
+        var profile = StartupProfile.readSource("""
+                {"sources":[{"id":101,"order":0}]}
+                """, List.of("""
+                {id:101,name:'Times',version:1,apps:[{id:'sample.app',groups:[
+                    {key:1,name:'全屏广告',rules:[
+                     {matchDelay:300,forcedTime:60000,matches:'[vid="skip"]'},
+                     {matchDelay:20000,matches:'[vid="later"]'},
+                     {actionDelay:1500,matches:'[vid="close"]'}]}
+                ]}]}
+                """));
+        session.foreground(profile, APP, "A", 4000, Set.of("fullscreen"));
+        assertEquals(300, session.nextNonOpeningWake());
+        clock.addAndGet(300);
+        assertEquals(300, session.nextNonOpeningWake());
+        clock.addAndGet(4999);
+        assertEquals(1, session.nextWake());
+        clock.incrementAndGet();
+        assertEquals(-1, session.nextWake());
+        assertTrue(session.getActiveRules().get(2).checkDelay());
+        assertEquals(1500, session.nextWake());
+        clock.addAndGet(1500);
+        assertEquals(-1, session.nextWake());
+    }
+
     private static StartupProfile read(String configs, String categories, List<String> sources) throws IOException {
         var buffer = new ByteArrayOutputStream();
         try (var zip = new ZipOutputStream(buffer)) {

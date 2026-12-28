@@ -207,8 +207,8 @@ public final class MainActivity extends Activity {
                     openLink(RELEASES + "/tag/" + name.substring(8));
                 } else if (name.startsWith("catalog:")) {
                     readCatalog(name.split(":", -1));
-                } else if (name.startsWith("opening:")) {
-                    chooseOpening(name.split(":", -1));
+                } else if (name.startsWith("cat-toggle:") || name.startsWith("cat-app:")) {
+                    changeCategory(name.split(":", -1));
                 }
             }
         }
@@ -230,23 +230,36 @@ public final class MainActivity extends Activity {
             var apps = new JSONArray();
             for (var app : result.getParcelableArrayList("apps", Bundle.class)) {
                 apps.put(json("packageName", app.getString("packageName"), "label", app.getString("label"),
-                        "available", app.getBoolean("available"), "enabled", app.getBoolean("enabled")));
+                        "available", app.getBoolean("available"), "enabled", app.getBoolean("enabled"),
+                        "effective", app.getBoolean("effective"), "reason", app.getString("reason")));
             }
-            post("catalog", "requestId", requestId, "apps", apps, "next", result.getInt("next", -1));
+            post("catalog", "requestId", requestId, "category", category, "apps", apps,
+                    "next", result.getInt("next", -1), "categoryOn", result.getBoolean("categoryOn"),
+                    "selectedCount", result.getInt("selectedCount"), "policyRev", result.getLong("policyRev"));
         });
     }
 
-    private void chooseOpening(String[] fields) {
-        if (fields.length != 3 || !fields[1].matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*")
-                || fields[1].length() > 255 || !("0".equals(fields[2]) || "1".equals(fields[2]))) return;
-        String pkg = fields[1];
-        var arguments = new Bundle();
-        arguments.putString("packageName", pkg);
-        arguments.putBoolean("enabled", "1".equals(fields[2]));
-        request(LiveControlProvider.CHOOSE_OPENING, arguments, result -> post("opening",
-                "packageName", pkg, "enabled", result != null && result.getBoolean("enabled"),
-                "refresh", result == null,
-                "error", result == null ? "保存结果待确认，正在重新读取。" : result.getString("error")));
+    private void changeCategory(String[] fields) {
+        boolean app = fields[0].equals("cat-app");
+        if (fields.length != (app ? 5 : 4)) return;
+        String cat = fields[1], pkg = app ? fields[2] : "";
+        String enabled = fields[fields.length - 2], id = fields[fields.length - 1];
+        if (!LiveRuntime.ALL_CATEGORIES.contains(cat) || (!app && LiveRuntime.OPENING.equals(cat))
+                || !id.matches("[0-9]{1,9}") || !enabled.matches("[01]")
+                || (app && (pkg.length() > 255 || !pkg.matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*")))) return;
+        var args = new Bundle();
+        args.putString("category", cat);
+        if (app) args.putString("packageName", pkg);
+        args.putBoolean("enabled", enabled.equals("1"));
+        request(app ? LiveControlProvider.SET_CATEGORY_APP : LiveControlProvider.SET_CATEGORY, args, result -> {
+            Bundle reply = result == null ? Bundle.EMPTY : result;
+            post(fields[0], "category", cat, "packageName", pkg, "requestId", Integer.parseInt(id),
+                    "on", reply.getBoolean("on"), "enabled", reply.getBoolean("enabled"),
+                    "effective", reply.getBoolean("effective"), "selectedCount", reply.getInt("selectedCount"),
+                    "policyRev", reply.getLong("policyRev"), "refresh", result == null,
+                    "error", result == null ? "保存结果待确认，正在重新读取。" : reply.getString("error"));
+            if (result == null) refresh();
+        });
     }
 
     private void refresh() {
@@ -286,8 +299,14 @@ public final class MainActivity extends Activity {
                 value.put("phase", "UNAVAILABLE").put("label", "无法连接");
             } else {
                 for (String key : state.keySet()) {
-                    if (!"needsGrant".equals(key)) value.put(key, state.get(key));
+                    if (!"needsGrant".equals(key) && !key.startsWith("cat_")) value.put(key, state.get(key));
                 }
+                var categories = new JSONObject();
+                for (String cat : LiveRuntime.NON_OPENING_CATEGORIES) {
+                    categories.put(cat, json("on", state.getBoolean("cat_" + cat + "_on"),
+                            "selectedCount", state.getInt("cat_" + cat + "_count")));
+                }
+                value.put("categories", categories);
             }
         } catch (JSONException invalid) { throw new IllegalStateException(invalid); }
         post(value);

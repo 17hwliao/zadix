@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-label="Zadix">
-  <rect x="4" y="4" width="88" height="88" rx="20" fill="#eef1f5" stroke="#1b2230" stroke-width="3"/>
+  <rect x="4" y="4" width="88" height="88" rx="20" fill="#ffffff" stroke="#1b2230" stroke-width="3"/>
   <g transform="translate(18, 18) scale(1.25)">
     <path d="M8 3H46L40 45H2Z" fill="#1d4ed8" stroke="#1b2230" stroke-width="4" stroke-linejoin="round"/>
     <path d="M14 11H39L37 17 20 30H35L33 37H8L10 31 27 18H12Z" fill="#fffdf6"/>

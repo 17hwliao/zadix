@@ -42,7 +42,7 @@
     <section class="page" id="overview" hidden>
       <div class="page-head">
         <span class="number" aria-hidden="true">01</span><h1>实时防护</h1>
-        <p>自动跳过符合本机规则的开屏广告。</p>
+        <p>默认跳过开屏广告，其他分类可按应用开启。</p>
       </div>
       <section id="hero" data-pf-fold="panel" data-pf-fold-variant="0">
         <div class="hero-copy" role="status">
@@ -73,13 +73,13 @@
       <div class="quick-grid">
         <section data-pf-fold="panel" data-pf-fold-variant="1">
           <h2><svg class="pict" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 17H22M18 13V21"/></svg>Zadix 专属磁贴</h2>
-          <p>添加到顶部控制中心，下拉一键秒启或暂停开屏跳过。</p>
+          <p>添加到顶部控制中心，下拉一键秒启或暂停实时跳过。</p>
           <button type="button" class="secondary" data-act="tile">添加磁贴 ↗</button>
         </section>
         <section data-pf-fold="panel" data-pf-fold-variant="2">
-          <h2><svg class="pict" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8 12 3 22 8 12 13Z M2 12 12 17 22 12 M2 16 12 21 22 16"/></svg>开屏规则</h2>
+          <h2><svg class="pict" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8 12 3 22 8 12 13Z M2 12 12 17 22 12 M2 16 12 21 22 16"/></svg>应用规则</h2>
           <p data-rules>正在读取规则库。</p>
-          <a class="secondary" href="#rules">管理开屏规则 ↗</a>
+          <a class="secondary" href="#rules">管理应用规则 ↗</a>
         </section>
       </div>
       <div class="activity-row">
@@ -92,32 +92,33 @@
 
     <section class="page" id="rules" hidden>
       <div class="page-head">
-        <span class="number" aria-hidden="true">02</span><h1>规则库</h1>
-        <p>开屏广告可按应用控制，其余分类当前版本仅展示。</p>
+        <span class="number" aria-hidden="true">02</span><h1 tabindex="-1">规则库</h1>
+        <p>开屏广告默认开启，其余五类默认关闭，可按应用按需勾选。</p>
       </div>
       <a class="opening-feature" href="#rules/opening" data-pf-fold="panel" data-pf-fold-variant="1">
         <div>
-          <span class="opening-status badge">可按应用控制</span>
+          <span class="opening-status badge">默认开启 · 可按应用控制</span>
           <h2>开屏广告</h2>
           <p>选择哪些应用跳过开屏广告。开启「实时跳过」后生效。</p>
         </div>
         <span class="primary">管理本机应用 ›</span>
       </a>
-      <section class="readonly-catalog-panel" aria-label="仅展示广告分类" data-pf-fold="panel" data-pf-fold-variant="2">
-        <div class="title-row"><h2>其余广告分类</h2><span class="badge">当前版本仅展示</span></div>
-        <p>以下 5 类可查看本机匹配的应用，暂不支持单独开关。</p>
-        <ul class="readonly-list">
-          <li><a href="#rules/fullscreen">全屏广告<span>仅展示 ›</span></a></li>
-          <li><a href="#rules/partial">局部广告<span>仅展示 ›</span></a></li>
-          <li><a href="#rules/inline">分段广告<span>仅展示 ›</span></a></li>
-          <li><a href="#rules/mixed">综合广告<span>仅展示 ›</span></a></li>
-          <li><a href="#rules/other">其他规则<span>仅展示 ›</span></a></li>
+      <section class="category-catalog-panel" aria-label="其余广告分类" data-pf-fold="panel" data-pf-fold-variant="2">
+        <div class="title-row"><h2>其余广告分类</h2><span class="badge" id="other-cats-summary">默认关闭 · 按应用白名单</span></div>
+        <p>以下 5 类默认关闭且屏蔽全局通配规则。进入分类开启总开关并勾选目标应用后生效。</p>
+        <ul class="category-list">
+          <li><a href="#rules/fullscreen">全屏广告<span data-cat-state="fullscreen">已关闭 ›</span></a></li>
+          <li><a href="#rules/partial">局部广告<span data-cat-state="partial">已关闭 ›</span></a></li>
+          <li><a href="#rules/inline">分段广告<span data-cat-state="inline">已关闭 ›</span></a></li>
+          <li><a href="#rules/mixed">综合广告<span data-cat-state="mixed">已关闭 ›</span></a></li>
+          <li><a href="#rules/other">其他规则<span data-cat-state="other">已关闭 ›</span></a></li>
         </ul>
       </section>
       <div class="quick-grid rule-actions">
         <section data-pf-fold="panel">
           <h2>导入资料包</h2>
           <p data-rules>正在读取规则库。</p>
+          <p>导入后需重新勾选非开屏分类的应用。</p>
           <div class="actions">
             <button type="button" class="primary" data-act="pick">选择 .zadixsource</button>
             <button type="button" class="ghost" data-act="example" id="example" hidden>下载示例资料包</button>
@@ -139,8 +140,17 @@
         <div class="title-row"><a class="ghost" href="#rules">‹ 规则库</a><span id="category-eyebrow"></span></div>
         <div class="title-row"><h1 id="category-title" tabindex="-1"></h1><span class="badge" id="category-mode-chip"></span></div>
         <p id="category-state"></p>
-        <a id="category-opening-jump" class="secondary" href="#rules/opening" hidden>前往开屏广告管理 ›</a>
       </header>
+      <section id="category-master-card" class="category-master" data-pf-fold="panel" data-pf-fold-variant="1" hidden>
+        <div>
+          <div class="title-row">
+            <h2>分类总开关</h2>
+            <span class="badge" id="category-master-badge" role="status">读取中</span>
+          </div>
+          <p id="category-risk-copy"></p>
+        </div>
+        <button type="button" id="category-master-toggle" class="primary" aria-pressed="false" disabled>开启该分类</button>
+      </section>
       <div id="catalog-card" aria-label="本机应用" role="region" data-pf-fold="panel" hidden>
         <ul id="catalog-apps"></ul>
       </div>
@@ -161,7 +171,7 @@
         </article>
         <article data-pf-fold="panel" data-pf-fold-variant="1">
           <span class="step">02</span>
-          <h2>管理应用规则</h2><p>在规则库打开「开屏广告」，逐个设置应用开关。其余分类仅展示匹配的应用。导入 .zadixsource 可补充规则。</p>
+          <h2>管理应用规则</h2><p>在规则库中，「开屏广告」默认开启并可按应用控制；全屏、局部、分段等五类默认关闭，可按应用白名单按需勾选。导入 .zadixsource 可补充规则。</p>
           <a class="secondary" href="#rules">打开规则库 ↗</a>
         </article>
         <article data-pf-fold="panel" data-pf-fold-variant="2">
@@ -184,7 +194,7 @@
         <p id="update-message" class="feedback" role="status">点击检查是否有可用更新。</p>
       </article>
       <article class="about-panel" data-pf-fold="panel" data-pf-fold-variant="2">
-        <div><h2>关于 Zadix</h2><p>通过 Android 无障碍服务识别并跳过符合规则的开屏广告。规则与应用开关保存在本机，可手动导入或分享资料包。遵循 GPL-3.0 开源协议，开屏规则引擎移植自 GKD。</p></div>
+        <div><h2>关于 Zadix</h2><p>通过 Android 无障碍服务跳过开屏广告，并按你的选择处理其他弹窗。规则与应用开关保存在本机，可手动导入或分享资料包。遵循 GPL-3.0 开源协议，开屏规则引擎移植自 GKD。</p></div>
         <img src="favicon.svg" alt="" width="88" height="88">
       </article>
     </section>

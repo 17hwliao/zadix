@@ -1,4 +1,4 @@
 <resources>
-    <string name="live_service_description">仅识别并跳过受支持应用的开屏广告控件，支持按应用开关与本地 .zadixsource 规则包。</string>
+    <string name="live_service_description">默认跳过受支持应用的开屏广告，其他分类仅在开启分类并勾选应用后生效。支持本地 .zadixsource 规则包。</string>
     <string name="ad_closed_banner">Zadix</string>
 </resources>

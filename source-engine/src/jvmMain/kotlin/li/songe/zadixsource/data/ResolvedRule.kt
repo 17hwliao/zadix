@@ -17,15 +17,27 @@ sealed class ResolvedRule(
     val key = rule.key
     val index = group.rules.indexOfFirst { r -> r === rule }
     val excludeData = g.excludeData
-    val category = when {
-        group.name.startsWith("开屏广告") -> "opening"
-        group.name.startsWith("全屏广告") -> "fullscreen"
-        group.name.startsWith("局部广告") -> "partial"
-        group.name.startsWith("分段广告") -> "inline"
-        group.name.startsWith("综合广告") -> "mixed"
-        else -> "other"
+    companion object {
+        const val OPENING = "opening"
+        val NON_OPENING_CATEGORIES = setOf("fullscreen", "partial", "inline", "mixed", "other")
+        val ALL_CATEGORIES = setOf(OPENING) + NON_OPENING_CATEGORIES
+
+        @JvmStatic
+        fun categoryOf(groupName: String): String = when {
+            groupName.startsWith("开屏广告") -> OPENING
+            groupName.startsWith("全屏广告") -> "fullscreen"
+            groupName.startsWith("局部广告") -> "partial"
+            groupName.startsWith("分段广告") -> "inline"
+            groupName.startsWith("综合广告") -> "mixed"
+            else -> "other"
+        }
     }
-    val isOpening = category == "opening"
+
+    val category = categoryOf(group.name)
+    val isOpening = category == OPENING
+    val isSafeNonOpeningAction = rule.position == null &&
+        (rule.action == null || rule.action == "click" || rule.action == "clickNode")
+    val hasPreKeys: Boolean get() = preKeys.isNotEmpty()
     private val preKeys = (rule.preKeys ?: emptyList()).toSet()
     val matches =
         (rule.matches ?: emptyList()).map { s -> group.cacheMap[s] ?: Selector.parse(s) }
@@ -41,6 +53,9 @@ sealed class ResolvedRule(
     val actionDelay = rule.actionDelay ?: group.actionDelay ?: 0L
     private val matchTime = rule.matchTime ?: group.matchTime
     private val forcedTime = rule.forcedTime ?: group.forcedTime ?: 0L
+    val forcedLimitMs: Long get() = forcedTime.coerceAtMost(5_000L)
+    val matchDelayMs: Long get() = matchDelay
+    val actionDelayMs: Long get() = actionDelay
     val matchOption = MatchOption(
         quickFind = rule.quickFind ?: group.quickFind ?: false,
         fastQuery = rule.fastQuery ?: group.fastQuery ?: false
@@ -110,10 +125,16 @@ sealed class ResolvedRule(
                     otherRule.key
                 )
             }.toSet()
+            hasNext = rule.key != null && groupRules.any { otherRule ->
+                otherRule.preKeys.contains(rule.key)
+            }
         }
 
     private var preRules = emptySet<ResolvedRule>()
-    val hasNext = group.rules.any { r -> r.preKeys?.any { k -> k == rule.key } == true }
+    val hasCompiledPreRules: Boolean get() = preRules.isNotEmpty()
+    val rawHasNext = group.rules.any { r -> r.preKeys?.any { k -> k == rule.key } == true }
+    var hasNext: Boolean = rawHasNext
+        private set
 
     var actionDelayTriggerTime = 0L
     fun checkDelay(): Boolean {
@@ -135,7 +156,7 @@ sealed class ResolvedRule(
         // 重置延迟点
         actionDelayTriggerTime = 0L
         actionCount.value++
-        g.session.lastTriggerRule = this
+        g.session.triggered(this)
     }
 
     var actionCount = Value(0)
@@ -162,6 +183,12 @@ sealed class ResolvedRule(
         node: AccessibilityNodeInfo,
         viewport: Rect,
     ): ActionResult {
+        if (!isOpening) {
+            if (!isSafeNonOpeningAction || !node.isClickable) {
+                return ActionResult(ActionPerformer.ClickNode.action, false)
+            }
+            return ActionPerformer.ClickNode.perform(context, node, null, null, viewport)
+        }
         return performer.perform(context, node, rule.position, rule.swipeArg, viewport)
     }
 
@@ -173,7 +200,8 @@ sealed class ResolvedRule(
                     return RuleStatus.Status1 // 达到最大执行次数
                 }
             }
-            if (preKeys.isNotEmpty() && !preRules.any { it === g.session.lastTriggerRule }) {
+            if (hasPreKeys && (preRules.none { it === g.session.lastTriggerRule } ||
+                        (!isOpening && !g.session.isValidPreKeyChain()))) {
                 return RuleStatus.Status2 // 需要提前触发某个规则
             }
             val t = g.session.now()

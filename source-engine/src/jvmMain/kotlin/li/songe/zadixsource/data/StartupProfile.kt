@@ -39,14 +39,7 @@ class StartupProfile private constructor(
                 for (app in source.apps) {
                     val categories = getOrPut(app.id) { linkedSetOf<String>() }
                     for (group in app.groups) {
-                        categories.add(when {
-                            group.name.startsWith("开屏广告") -> "opening"
-                            group.name.startsWith("全屏广告") -> "fullscreen"
-                            group.name.startsWith("局部广告") -> "partial"
-                            group.name.startsWith("分段广告") -> "inline"
-                            group.name.startsWith("综合广告") -> "mixed"
-                            else -> "other"
-                        })
+                        categories.add(ResolvedRule.categoryOf(group.name))
                     }
                 }
             }
@@ -57,9 +50,7 @@ class StartupProfile private constructor(
         configs[GroupKey(id, type, app, key)]
 
     private fun RawSubscription.RawGroupProps.startup() =
-        name.startsWith("开屏广告") && valid
-
-    private fun RawSubscription.RawGroupProps.executable() = startup()
+        ResolvedRule.categoryOf(name) == ResolvedRule.OPENING && valid
 
     private fun RawSubscription.RawGroupProps.defaultEnable() = enable ?: true
 
@@ -67,19 +58,24 @@ class StartupProfile private constructor(
         categoryEnable ?: defaultEnable()
 
     fun supportsOpening(app: AppInfo): Boolean =
-        compile(app, RuleSession { 0L }).any { it.isOpening && it.matchActivity(app.id, null) }
+        supportsCategory(app, ResolvedRule.OPENING)
 
     fun supportsCategory(app: AppInfo, category: String): Boolean =
-        compile(app, RuleSession { 0L }).any { it.category == category && it.matchActivity(app.id, null) }
+        category in ResolvedRule.ALL_CATEGORIES && compile(app, RuleSession { 0L }, setOf(category))
+            .any { it.category == category && it.matchActivity(app.id, null) }
 
-    fun compile(app: AppInfo, session: RuleSession): List<ResolvedRule> {
+    fun compile(app: AppInfo, session: RuleSession): List<ResolvedRule> =
+        compile(app, session, setOf(ResolvedRule.OPENING))
+
+    fun compile(app: AppInfo, session: RuleSession, enabledCategories: Set<String>): List<ResolvedRule> {
+        if (enabledCategories.isEmpty()) return emptyList()
         val appRules = mutableListOf<AppRule>()
         val globalRules = mutableListOf<GlobalRule>()
         for ((item, subscription) in subscriptions) {
             val globals = linkedMapOf<RawSubscription.RawGlobalGroup, List<GlobalRule>>()
-            for (group in subscription.globalGroups) {
+            if (ResolvedRule.OPENING in enabledCategories) for (group in subscription.globalGroups) {
                 val config = config(item.id, 3, key = group.key)
-                if (!(config?.enable ?: group.defaultEnable()) || !group.executable()) continue
+                if (!(config?.enable ?: group.defaultEnable()) || !group.startup()) continue
                 val resolved = ResolvedGlobalGroup(group, subscription, item, config, session)
                 globals[group] = group.rules.map { GlobalRule(it, resolved, app) }
             }
@@ -91,18 +87,47 @@ class StartupProfile private constructor(
             if (config(item.id, 1, app.id)?.enable == false) continue
             val groups = linkedMapOf<RawSubscription.RawAppGroup, List<AppRule>>()
             for (group in rawApp.groups) {
+                val cat = ResolvedRule.categoryOf(group.name)
+                if (cat !in enabledCategories) continue
                 val config = config(item.id, 2, app.id, group.key)
-                val category = subscription.groupToCategoryMap[group]
-                val categoryEnable = category?.let {
-                    categories.getOrDefault(CategoryKey(item.id, it.key), it.enable)
+                val enabled = if (cat == ResolvedRule.OPENING) {
+                    val category = subscription.groupToCategoryMap[group]
+                    val categoryEnable = category?.let {
+                        categories.getOrDefault(CategoryKey(item.id, it.key), it.enable)
+                    }
+                    config?.enable ?: group.appDefaultEnable(categoryEnable)
+                } else {
+                    // Non-opening categories are controlled by Zadix's own opt-in whitelist;
+                    // ignore upstream GKD category-level default-off while honoring group-level disables.
+                    config?.enable ?: group.defaultEnable()
                 }
-                if (!(config?.enable ?: group.appDefaultEnable(categoryEnable)) || !group.executable()) continue
+                if (!enabled || !group.valid) continue
                 val resolved = ResolvedAppGroup(group, subscription, item, config, session, rawApp, true)
-                groups[group] = group.rules.map { AppRule(it, resolved, app) }.filter { it.enable }
+                val rules = group.rules.map { AppRule(it, resolved, app) }
+                    .filter { it.enable && (it.isOpening || it.isSafeNonOpeningAction) }
+                if (rules.isNotEmpty()) groups[group] = rules
             }
-            for (rule in groups.values.flatten()) {
-                rule.groupToRules = groups
-                appRules += rule
+            // Share prerequisites, cooldowns and counts only inside this subscription and category.
+            val partitions = groups.entries.groupBy { it.value.first().category }
+                .mapValues { (_, entries) -> entries.associateTo(linkedMapOf()) { it.key to it.value } }
+            for ((cat, partition) in partitions) {
+                while (true) {
+                    for (rule in partition.values.flatten()) rule.groupToRules = partition
+                    if (cat == ResolvedRule.OPENING) break
+                    var pruned = false
+                    val iterator = partition.entries.iterator()
+                    while (iterator.hasNext()) {
+                        val entry = iterator.next()
+                        val kept = entry.value.filter { rule ->
+                            (!rule.hasPreKeys || rule.hasCompiledPreRules) && (!rule.rawHasNext || rule.hasNext)
+                        }
+                        if (kept.size != entry.value.size) pruned = true
+                        if (kept.isEmpty()) iterator.remove()
+                        else entry.setValue(kept)
+                    }
+                    if (!pruned) break
+                }
+                for (rule in partition.values.flatten()) appRules += rule
             }
         }
         return (appRules + globalRules).sortedBy { it.order }

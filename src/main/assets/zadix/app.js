@@ -8,16 +8,29 @@ let localRules, previewPermission=false, previewRunning=false, previewTile=false
 let buttonAudio, hoverSoundAt=-Infinity, ruleFilesPromise;
 const labels={overview:'概览',rules:'规则库',guide:'使用指南',settings:'设置'};
 const categories={opening:'开屏广告',fullscreen:'全屏广告',partial:'局部广告',inline:'分段广告',mixed:'综合广告',other:'其他规则'};
+const categoryCopy={
+  fullscreen:'跳过应用内全屏弹窗广告。仅执行应用专属规则的安全节点点击，仅对下方勾选的应用生效。',
+  partial:'跳过页面内浮窗与角落横幅广告。默认关闭以免干扰信息流，仅对下方手动勾选的应用生效。',
+  inline:'处理两步反馈关闭类广告（3 秒内安全单次链）。默认关闭，仅对下方手动勾选的应用生效。',
+  mixed:'处理综合类广告弹窗。仅执行应用专属规则的安全节点点击，仅对下方勾选的应用生效。',
+  other:'处理非广告类提示弹窗。仅执行应用专属规则的安全节点点击，仅对下方勾选的应用生效。'
+};
 const sampleApps={
   opening:[['QQ','com.tencent.mobileqq'],['百度网盘','com.baidu.netdisk']],
   fullscreen:[['淘宝','com.taobao.taobao']],
   partial:[['哔哩哔哩','tv.danmaku.bili']],
   inline:[['知乎','com.zhihu.android']],
-  mixed:[],
+  mixed:[['京东','com.jingdong.app.mall']],
   other:[['汽水音乐','com.luna.music']]
 };
-const samplePaused=new Set(), pendingOpening=new Set();
-let catalog=null, catalogRequestId=0;
+const samplePaused=new Set(), sampleCategoryOn={}, sampleCategoryApps={};
+for(const cat of Object.keys(categoryCopy)){
+  sampleCategoryOn[cat]=false;
+  sampleCategoryApps[cat]=new Set();
+}
+const pendingApps=new Map(), pendingMasters=new Map(), categoryState={};
+let catalog=null, catalogRequestId=0, policyRev=0;
+const master=byId('category-master-toggle');
 const pending=new Set();
 const dialog=byId('guide-dialog');
 let dialogAction, dialogOrigin;
@@ -81,6 +94,7 @@ listen(window,'pagehide',event=>{
   lifetime.abort();
   clearTimeout(noticeTimer);
   clearTimeout(connectionTimer);
+  for(const op of [...pendingApps.values(),...pendingMasters.values()])clearTimeout(op.timer);
   for(const [url,timer] of downloads){
     clearTimeout(timer);
     URL.revokeObjectURL(url);
@@ -155,22 +169,35 @@ function zadixBack(){
 }
 window.zadixBack=zadixBack;
 
+function syncCategoryList(){
+  let count=0;
+  for(const el of document.querySelectorAll('[data-cat-state]')){
+    const item=categoryState[el.dataset.catState];
+    const known=item&&state?.phase!=='UNAVAILABLE';
+    const on=Boolean(known&&item.on);
+    if(on)count++;
+    el.parentElement.dataset.active=String(on);
+    el.textContent=!known?(state?.phase==='UNAVAILABLE'?'未连接 ›':'读取中 ›')
+      :on?'已开启 · '+item.selectedCount+' 应用 ›'
+      :item.selectedCount?'已关闭 · 预选 '+item.selectedCount+' ›':'已关闭 ›';
+  }
+  text('other-cats-summary',count?count+' 类已开启 · 按应用白名单':'默认关闭 · 按应用白名单');
+}
+
 function openCatalog(category){
-  catalog={category,apps:new Map(),next:0,loading:false};
-  const isOpening=category==='opening';
-  byId('rule-category').dataset.readonly=String(!isOpening);
-  text('category-eyebrow',isOpening?'开屏控制':'仅展示目录');
-  text('category-mode-chip',isOpening?'可按应用控制':'当前版本仅展示');
+  const opening=category==='opening';
+  catalog={category,apps:new Map(),next:0,loading:false,ready:false,policyRev,route:++catalogRequestId};
+  text('category-eyebrow',opening?'开屏控制':'按应用勾选');
+  text('category-mode-chip',opening?'可按应用控制':'应用专属规则');
   text('category-title',categories[category]);
-  text('category-state',(native?'':'示例应用 · ')+(isOpening
-    ?'开关在「实时跳过」开启时生效'
-    :'当前版本仅展示已匹配应用，不支持按应用开关'));
-  byId('category-opening-jump').hidden=isOpening;
+  byId('category-master-card').hidden=opening;
+  text('category-risk-copy',categoryCopy[category]||'');
   byId('catalog-apps').replaceChildren();
   byId('catalog-card').hidden=true;
   byId('catalog-more').hidden=true;
-  feedback('catalog-message','');
-  loadCatalog();
+  syncCatalog();
+  if(!native||port)loadCatalog();
+  else feedback('catalog-message','正在连接…');
 }
 
 function loadCatalog(){
@@ -181,19 +208,48 @@ function loadCatalog(){
   feedback('catalog-message',next===0?'正在读取应用…':'');
   setBusy(byId('catalog-more'),true);
   if(!native){
+    const opening=category==='opening';
     const apps=sampleApps[category].map(([label,packageName])=>({
-      label,packageName,available:category==='opening',enabled:!samplePaused.has(packageName)
+      label,packageName,available:true,
+      enabled:opening?!samplePaused.has(packageName):sampleCategoryApps[category].has(packageName)
     }));
-    catalogResult({requestId:catalog.requestId,apps,next:-1});
+    if(!opening)apps.push({label:'示例阅读器',packageName:'example.reader',available:false,
+      reason:'暂不支持此版本或规则动作',enabled:false});
+    catalogResult({requestId:catalog.requestId,category,apps,next:-1,policyRev,
+      categoryOn:opening||sampleCategoryOn[category],selectedCount:sampleCategoryApps[category]?.size||0});
   } else if(!send('catalog:'+category+':'+next+':'+catalog.requestId)){
     catalogResult({requestId:catalog.requestId,error:'连接尚未建立，请重试。'});
   }
 }
 
-function setOpeningButton(button,app){
-  setBusy(button,pendingOpening.has(app.packageName));
-  button.setAttribute('aria-pressed',String(app.enabled));
-  button.textContent=button.disabled?'处理中':app.enabled?'已开启':'已关闭';
+function syncCatalog(){
+  if(!catalog)return;
+  const {category,ready,apps}=catalog;
+  const opening=category==='opening', item=categoryState[category];
+  const on=opening||Boolean(item?.on);
+  const disconnected=state?.phase==='UNAVAILABLE';
+  const blocked=!ready||disconnected;
+  const changing=pendingMasters.has(category);
+  text('category-state',(native?'':'示例应用 · ')+(disconnected?'连接中断，请重新连接。'
+    :opening?'开关在「实时跳过」开启时生效'
+    :!ready?'正在读取分类设置…':on?(item?.selectedCount?'已选 '+item.selectedCount+' 个应用，开启「实时跳过」后生效。':'请勾选下方应用，仅对已勾选应用生效。')
+    :'可先勾选应用，开启分类总开关后生效。'));
+  if(!opening){
+    byId('category-master-card').dataset.active=String(!blocked&&on);
+    text('category-master-badge',disconnected?'未连接':!ready?'读取中':on?'已开启':'已关闭');
+    setBusy(master,changing);
+    master.disabled=blocked||changing;
+    master.setAttribute('aria-pressed',String(on));
+    master.textContent=changing?'正在保存…':on?'关闭该分类':'开启该分类';
+  }
+  for(const app of apps.values()){
+    if(!app.button)continue;
+    const busy=pendingApps.has(category+':'+app.packageName);
+    setBusy(app.button,busy);
+    app.button.disabled=busy||blocked;
+    app.button.setAttribute('aria-pressed',String(app.enabled));
+    app.button.textContent=busy?'处理中':on?(app.enabled?'已开启':'已关闭'):(app.enabled?'已预选':'未选');
+  }
 }
 
 function addCatalogApp(app,fragment){
@@ -205,33 +261,27 @@ function addCatalogApp(app,fragment){
   pkg.textContent=app.packageName;
   detail.append(name,pkg);
   item.append(detail);
-  if(catalog.category==='opening'&&app.available){
+  if(app.available){
     const button=document.createElement('button');
     button.className='secondary';
     button.type='button';
-    button.setAttribute('aria-label',app.label+'开屏拦截');
+    button.setAttribute('aria-label',app.label+' · '+categories[catalog.category]);
     button.dataset.package=app.packageName;
     app.button=button;
-    setOpeningButton(button,app);
     item.append(button);
-  } else if(catalog.category==='opening'){
+  } else {
     const status=document.createElement('span');
     status.className='badge';
-    status.textContent='无可用规则';
+    status.textContent=app.reason||'无可用规则';
     item.append(status);
   }
   catalog.apps.set(app.packageName,app);
   fragment.append(item);
 }
-listen(byId('catalog-apps'),'click',event=>{
-  const button=event.target.closest('button[data-package]');
-  if(!button||button.disabled||catalog?.category!=='opening')return;
-  const app=catalog.apps.get(button.dataset.package);
-  if(app?.button===button)chooseOpening(app);
-});
 
 function catalogResult(result){
-  if(!catalog?.loading||result.requestId!==catalog.requestId)return;
+  if(!catalog?.loading||result.requestId!==catalog.requestId||
+      (result.category&&result.category!==catalog.category))return;
   catalog.loading=false;
   const more=byId('catalog-more');
   setBusy(more,false);
@@ -241,50 +291,98 @@ function catalogResult(result){
     more.hidden=false;
     return;
   }
+  const cat=catalog.category;
+  if(result.policyRev<policyRev||(catalog.next>0&&result.policyRev!==catalog.policyRev)){
+    openCatalog(cat);
+    return;
+  }
+  policyRev=catalog.policyRev=result.policyRev;
+  if(cat!=='opening')categoryState[cat]={on:result.categoryOn,selectedCount:result.selectedCount};
   const fragment=document.createDocumentFragment();
   for(const app of result.apps)addCatalogApp(app,fragment);
   byId('catalog-apps').append(fragment);
   catalog.next=result.next;
+  catalog.ready=true;
+  syncCatalog();
+  syncCategoryList();
   byId('catalog-card').hidden=catalog.apps.size===0;
   fold.refresh(byId('catalog-card'));
-  feedback('catalog-message',catalog.apps.size?'':'没有此分类的应用。');
+  feedback('catalog-message',catalog.apps.size?'':state?.canExport?'没有此分类的应用。':'请先在规则库导入 .zadixsource 资料包。');
   more.textContent='加载更多';
   more.hidden=catalog.next<0;
 }
 
-function chooseOpening(app){
-  if(pendingOpening.has(app.packageName))return;
-  const enabled=!app.enabled;
-  pendingOpening.add(app.packageName);
-  setOpeningButton(app.button,app);
+function changeCategory(app){
+  if(!catalog?.ready)return;
+  const {category,route}=catalog, pkg=app?.packageName||'';
+  const operations=app?pendingApps:pendingMasters;
+  const key=app?category+':'+pkg:category;
+  if(operations.has(key))return;
+  const type=app?'cat-app':'cat-toggle', requestId=++catalogRequestId;
+  const enabled=app?!app.enabled:!categoryState[category]?.on;
+  const op={requestId,route};
+  operations.set(key,op);
+  syncCatalog();
+  const reply={type,category,packageName:pkg,requestId,enabled};
   if(native){
-    if(!send('opening:'+app.packageName+':'+(enabled?'1':'0'))){
-      openingResult({packageName:app.packageName,error:'连接尚未建立，请重试。'});
-    }
-  } else {
-    if(enabled)samplePaused.delete(app.packageName);
-    else samplePaused.add(app.packageName);
-    openingResult({packageName:app.packageName,enabled});
+    const command=type+':'+key+':'+Number(enabled)+':'+requestId;
+    if(!send(command))return categoryResult({...reply,error:'连接尚未建立，请重试。'});
+    op.timer=setTimeout(()=>categoryResult({...reply,error:'保存结果待确认，正在重新读取。',refresh:true}),6000);
+    return;
   }
+  if(!app)sampleCategoryOn[category]=enabled;
+  else if(category==='opening')enabled?samplePaused.delete(pkg):samplePaused.add(pkg);
+  else if(enabled)sampleCategoryApps[category].add(pkg);
+  else sampleCategoryApps[category].delete(pkg);
+  categoryResult({...reply,on:category==='opening'||sampleCategoryOn[category],
+    selectedCount:sampleCategoryApps[category]?.size||0,policyRev:policyRev+1});
 }
 
-function openingResult(result){
-  pendingOpening.delete(result.packageName);
-  const app=catalog?.apps.get(result.packageName);
-  if(!app?.button)return;
-  if(result.error){
-    feedback('catalog-message',result.error,true);
-    if(result.refresh){
-      notice(result.error);
-      openCatalog('opening');
+function categoryResult(data){
+  const {category,packageName:pkg}=data, isApp=data.type==='cat-app';
+  const operations=isApp?pendingApps:pendingMasters;
+  const key=isApp?category+':'+pkg:category;
+  const op=operations.get(key);
+  if(!op||op.requestId!==data.requestId)return;
+  clearTimeout(op.timer);
+  operations.delete(key);
+  const same=catalog?.category===category;
+  if(data.error){
+    notice(data.error);
+    if(data.refresh){
+      if(native)send('refresh');
+      if(same)openCatalog(category);
       return;
     }
-  } else {
-    app.enabled=result.enabled;
-    feedback('catalog-message','');
+    if(same&&!pendingApps.size&&!pendingMasters.size){openCatalog(category);return;}
+    if(same)syncCatalog();
+    return;
   }
-  setOpeningButton(app.button,app);
+  if(data.refresh){
+    if(native)send('refresh');
+    if(same)openCatalog(category);
+    return;
+  }
+  const latest=typeof data.policyRev==='number'&&data.policyRev>=policyRev;
+  if(latest){
+    policyRev=data.policyRev;
+    if(category!=='opening')categoryState[category]={on:data.on,selectedCount:data.selectedCount};
+    syncCategoryList();
+  }
+  if(!same)return;
+  if(op.route!==catalog.route){openCatalog(category);return;}
+  if(latest)catalog.policyRev=policyRev;
+  const app=catalog.apps.get(pkg);
+  if(isApp&&app)app.enabled=data.enabled;
+  syncCatalog();
 }
+listen(master,'click',()=>changeCategory(null));
+listen(byId('catalog-apps'),'click',event=>{
+  const button=event.target.closest('button[data-package]');
+  if(!button||button.disabled)return;
+  const app=catalog?.apps.get(button.dataset.package);
+  if(app?.button===button)changeCategory(app);
+});
 listen(byId('catalog-more'),'click',loadCatalog);
 function showDialog(title,copy,label,action,danger=false){
   byId('dialog-confirm').className=danger?'danger':'primary';
@@ -296,11 +394,20 @@ listen(byId('dialog-close'),'click',()=>dialog.close());
 listen(dialog,'close',()=>dialogOrigin?.focus());
 listen(byId('dialog-confirm'),'click',()=>{const action=dialogAction;dialog.close();action?.();});
 function render(s){
+  const recovering=state?.phase==='UNAVAILABLE'&&s.phase!=='UNAVAILABLE';
   state=s;
+  if(s.categories&&s.policyRev>=policyRev){
+    const changed=s.policyRev>policyRev;
+    policyRev=s.policyRev;
+    Object.assign(categoryState,s.categories);
+    if(catalog&&(recovering||(changed&&!pendingApps.size&&!pendingMasters.size)))openCatalog(catalog.category);
+  }
+  syncCategoryList();
+  syncCatalog();
   byId('hero').dataset.phase=s.phase;
   text('live-chip-text',s.label);
   text('live-title',({RUNNING:'防护已开启',PAUSED:'防护已暂停',PERMISSION:'开启实时跳过',STARTING:'正在启动',PAUSING:'正在暂停',RECOVERY:'实时跳过需检查',UNAVAILABLE:'服务暂不可用'})[s.phase]||'实时跳过');
-  const defaultDetail=({RUNNING:'仅专注跳过受支持的开屏广告，不干扰信息流浏览。',PAUSED:'自动跳过已暂停，随时可以恢复。',PERMISSION:s.quickStart?'已具备快速启动权限，点按按钮或顶部磁贴即可一键开启。':'授权后，Zadix 仅识别并跳过开屏广告控件。',UNAVAILABLE:'无法读取服务状态，请重新连接。'})[s.phase];
+  const defaultDetail=({RUNNING:'按应用设置跳过开屏广告及已选分类的提示。',PAUSED:'自动跳过已暂停，随时可以恢复。',PERMISSION:s.quickStart?'已具备快速启动权限，点按按钮或顶部磁贴即可一键开启。':'授权后默认跳过开屏广告，其他分类由你按应用开启。',UNAVAILABLE:'无法读取服务状态，请重新连接。'})[s.phase];
   text('live-detail',s.detail||defaultDetail||'正在等待系统确认。');
   const button=byId('live-action');
   const canReconnect=s.phase==='RECOVERY'&&s.failure==='DISCONNECTED'&&Boolean(s.quickStart);
@@ -324,7 +431,9 @@ function syncButtons(){
   setBusy(document.querySelector('[data-act="update"]'),updatePending);
 }
 function preview(){
-  render({phase:!previewPermission?'PERMISSION':previewRunning?'RUNNING':'PAUSED',label:!previewPermission?'待授权':previewRunning?'运行中':'已暂停',
+  const categories=Object.fromEntries(Object.keys(categoryCopy).map(cat=>[cat,
+    {on:sampleCategoryOn[cat],selectedCount:sampleCategoryApps[cat].size}]));
+  render({policyRev,categories,phase:!previewPermission?'PERMISSION':previewRunning?'RUNNING':'PAUSED',label:!previewPermission?'待授权':previewRunning?'运行中':'已暂停',
     permission:previewPermission,quickStart:false,desired:previewRunning,rules:localRules?.description,canExport:!!localRules});
 }
 function send(action){if(port){port.postMessage(action);return true;}notice('正在连接，请稍后重试。');return false;}
@@ -334,7 +443,7 @@ function authorize(){
     if(send('toggle')){toggling=true;render(state);}
     return;
   }
-  showDialog('开启实时跳过','Android 会打开无障碍设置。请找到「Zadix · 实时跳过」，确认授权后返回。\n\n此权限仅用于识别并跳过开屏广告控件，不会拦截信息流内容。',native?'打开系统设置':'模拟授权成功',()=>{
+  showDialog('开启实时跳过','Android 会打开无障碍设置。请找到「Zadix · 实时跳过」，确认授权后返回。\n\n默认只跳过开屏广告。其他分类需开启总开关并手动勾选应用。',native?'打开系统设置':'模拟授权成功',()=>{
     if(native){if(!send('toggle'))return;toggling=true;if(state)render(state);}
     else{previewPermission=true;previewRunning=true;preview();notice('本地验收：已模拟授权并开启。');}
   });
@@ -451,6 +560,8 @@ listen(byId('files'),'change',async event=>{
     const result=await RuleFiles.fromFile(files[0]);
     if(signal.aborted)return;
     localRules=result;
+    for(const apps of Object.values(sampleCategoryApps))apps.clear();
+    policyRev++;
     feedback('rules-message','已读取资料包 · '+result.description);
   }catch(error){
     if(!signal.aborted)feedback('rules-message',error.message||'无法读取所选文件。',true);
@@ -508,7 +619,7 @@ listen(window,'message',event=>{
     if(data.type==='notice')notice(data.message);
     if(data.type==='update')updateResult(data.releases,data.error);
     if(data.type==='catalog')catalogResult(data);
-    if(data.type==='opening')openingResult(data);
+    if(data.type==='cat-app'||data.type==='cat-toggle')categoryResult(data);
     if(data.type==='catalog-refresh'&&catalog)openCatalog(catalog.category);
     if(data.type==='back')zadixBack();
   });

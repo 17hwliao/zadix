@@ -15,18 +15,56 @@ import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** Android adapter in the protection process, shared by the tile and accessibility service. */
 final class LiveRuntime {
     private static final String DESIRED = "desired";
     private static final String PAUSED_OPENING_APPS = "paused-opening-apps";
+    static final String OPENING = "opening";
+    static final List<String> NON_OPENING_CATEGORIES = List.of("fullscreen", "partial", "inline", "mixed", "other");
+    static final Set<String> ALL_CATEGORIES = Set.of(OPENING, "fullscreen", "partial", "inline", "mixed", "other");
+    private static final String POLICY_REV = "opt.v1.policy_rev";
+    private static String optOnKey(String cat) { return "opt.v1." + cat + ".on"; }
+    private static String optAppsKey(String cat) { return "opt.v1." + cat + ".apps"; }
+
+    record PolicySnapshot(long rev, Set<String> pausedOpeningApps, Map<String, Boolean> categoryOn,
+                          Map<String, Set<String>> categoryApps) {
+        PolicySnapshot {
+            pausedOpeningApps = Set.copyOf(pausedOpeningApps);
+            categoryOn = Map.copyOf(categoryOn);
+            var copy = new LinkedHashMap<String, Set<String>>();
+            categoryApps.forEach((key, value) -> copy.put(key, Set.copyOf(value)));
+            categoryApps = Map.copyOf(copy);
+        }
+
+        boolean on(String cat) { return OPENING.equals(cat) || categoryOn.getOrDefault(cat, false); }
+        boolean selected(String cat, String pkg) {
+            return OPENING.equals(cat) ? !pausedOpeningApps.contains(pkg)
+                    : categoryApps.getOrDefault(cat, Set.of()).contains(pkg);
+        }
+        int count(String cat) { return categoryApps.getOrDefault(cat, Set.of()).size(); }
+
+        Set<String> effective(String pkg) {
+            boolean opening = selected(OPENING, pkg);
+            Set<String> result = opening ? Set.of(OPENING) : Set.of();
+            for (String cat : NON_OPENING_CATEGORIES) {
+                if (on(cat) && selected(cat, pkg)) {
+                    if (result.size() == (opening ? 1 : 0)) result = new LinkedHashSet<>(result);
+                    result.add(cat);
+                }
+            }
+            return Set.copyOf(result);
+        }
+    }
+
     private static LiveRuntime instance;
     final LiveController gate;
     private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final SharedPreferences preferences;
-    private volatile Set<String> pausedOpeningApps;
+    private volatile PolicySnapshot policy;
     private final Set<Runnable> listeners = new LinkedHashSet<>();
     private final ArrayDeque<String> results = new ArrayDeque<>();
     private LiveAccessibility service;
@@ -42,7 +80,14 @@ final class LiveRuntime {
     private LiveRuntime(Context context) {
         this.context = context;
         preferences = context.getSharedPreferences("live-skip", Context.MODE_PRIVATE);
-        pausedOpeningApps = Set.copyOf(preferences.getStringSet(PAUSED_OPENING_APPS, Set.of()));
+        var on = new LinkedHashMap<String, Boolean>();
+        var apps = new LinkedHashMap<String, Set<String>>();
+        for (String cat : NON_OPENING_CATEGORIES) {
+            on.put(cat, preferences.getBoolean(optOnKey(cat), false));
+            apps.put(cat, preferences.getStringSet(optAppsKey(cat), Set.of()));
+        }
+        policy = new PolicySnapshot(preferences.getLong(POLICY_REV, 1L),
+                preferences.getStringSet(PAUSED_OPENING_APPS, Set.of()), on, apps);
         // The system's first grant is enough to start. A saved pause takes precedence.
         gate = new LiveController(preferences.getBoolean(DESIRED, true));
         readPermission();
@@ -203,16 +248,85 @@ final class LiveRuntime {
     void listen(Runnable listener) { listeners.add(listener); }
     void unlisten(Runnable listener) { listeners.remove(listener); }
 
-    boolean allowsOpening(String packageName) { return !pausedOpeningApps.contains(packageName); }
+    PolicySnapshot policy() { return policy; }
+    boolean isCategoryEnabled(String category) { return policy.on(category); }
+    boolean isCategoryAppSelected(String category, String pkg) { return policy.selected(category, pkg); }
+    int selectedCount(String category) { return policy.count(category); }
+    Set<String> effectiveCategoriesForApp(String pkg) { return policy.effective(pkg); }
+    boolean allowsOpening(String pkg) { return policy.selected(OPENING, pkg); }
 
-    boolean chooseOpening(String packageName, boolean enabled) {
-        if (allowsOpening(packageName) == enabled) return true;
-        var updated = new LinkedHashSet<>(pausedOpeningApps);
-        if (enabled) updated.remove(packageName);
-        else updated.add(packageName);
-        if (!preferences.edit().putStringSet(PAUSED_OPENING_APPS, updated).commit()) return false;
-        pausedOpeningApps = Set.copyOf(updated);
-        if (service != null) service.openingChoiceChanged(packageName);
+    boolean setCategoryEnabled(String category, boolean enabled) {
+        if (!NON_OPENING_CATEGORIES.contains(category)) return false;
+        var before = policy;
+        if (before.on(category) == enabled) return true;
+        var on = new LinkedHashMap<>(before.categoryOn());
+        on.put(category, enabled);
+        return publish(new PolicySnapshot(before.rev() + 1, before.pausedOpeningApps(), on,
+                before.categoryApps()), null, false);
+    }
+
+    boolean setCategoryAppSelected(String category, String pkg, boolean selected) {
+        if (!ALL_CATEGORIES.contains(category) || pkg == null || pkg.isBlank()) return false;
+        var before = policy;
+        if (before.selected(category, pkg) == selected) return true;
+        boolean opening = OPENING.equals(category);
+        var apps = new LinkedHashMap<>(before.categoryApps());
+        var changed = new LinkedHashSet<>(opening ? before.pausedOpeningApps() : apps.get(category));
+        if (opening != selected) changed.add(pkg);
+        else changed.remove(pkg);
+        if (!opening) apps.put(category, changed);
+        return publish(new PolicySnapshot(before.rev() + 1, opening ? changed : before.pausedOpeningApps(),
+                before.categoryOn(), apps), pkg, opening);
+    }
+
+    void pruneUninstalledPackage(String pkg) {
+        var before = policy;
+        var paused = new LinkedHashSet<>(before.pausedOpeningApps());
+        boolean opening = paused.remove(pkg);
+        var apps = new LinkedHashMap<>(before.categoryApps());
+        for (String cat : NON_OPENING_CATEGORIES) {
+            if (!before.selected(cat, pkg)) continue;
+            var selected = new LinkedHashSet<>(apps.get(cat));
+            selected.remove(pkg);
+            apps.put(cat, selected);
+        }
+        if (opening || !apps.equals(before.categoryApps())) {
+            publish(new PolicySnapshot(before.rev() + 1, paused, before.categoryOn(), apps), pkg, opening);
+        }
+    }
+
+    boolean clearImportedSelections() {
+        var before = policy;
+        var empty = new LinkedHashMap<String, Set<String>>();
+        for (String cat : NON_OPENING_CATEGORIES) empty.put(cat, Set.of());
+        var next = new PolicySnapshot(before.rev() + 1, before.pausedOpeningApps(), before.categoryOn(), empty);
+        return commitPolicy(next);
+    }
+
+    void onSourceUpdated() {
+        if (service != null) service.policyChanged(null);
+        refreshViews();
+    }
+
+    // All writers run on the protection main thread. Never expose partially changed sets.
+    private boolean commitPolicy(PolicySnapshot next) {
+        var edit = preferences.edit().putLong(POLICY_REV, next.rev())
+                .putStringSet(PAUSED_OPENING_APPS, next.pausedOpeningApps());
+        for (String cat : NON_OPENING_CATEGORIES) {
+            edit.putBoolean(optOnKey(cat), next.on(cat)).putStringSet(optAppsKey(cat), next.categoryApps().get(cat));
+        }
+        if (!edit.commit()) return false;
+        policy = next;
+        return true;
+    }
+
+    private boolean publish(PolicySnapshot next, String pkg, boolean opening) {
+        if (!commitPolicy(next)) return false;
+        if (service != null) {
+            if (opening) service.openingChoiceChanged(pkg);
+            else service.policyChanged(pkg);
+        }
+        refreshViews();
         return true;
     }
 

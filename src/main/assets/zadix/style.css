@@ -176,7 +176,7 @@ button.icon { --shape:polygon(0 0,82% 0,100% 18%,100% 100%,0 100%); width:44px; 
 .shield { grid-column:2; grid-row:1/3; width:100%; max-width:340px; justify-self:center; color:var(--pf-primary) }
 [data-phase=PERMISSION] .badge,[data-phase=RECOVERY] .badge { background:var(--pf-warning-soft); color:var(--pf-warning) }
 [data-phase=UNAVAILABLE] .badge { background:var(--pf-danger-soft); color:var(--pf-danger) }
-[data-phase=RUNNING] .badge,.opening-status,[data-readonly=false] .badge {
+[data-phase=RUNNING] .badge,.opening-status,[data-active=true] .badge {
   color:var(--pf-success);
   background:var(--pf-success-soft);
 }
@@ -200,7 +200,7 @@ button.icon { --shape:polygon(0 0,82% 0,100% 18%,100% 100%,0 100%); width:44px; 
 .activity h2 { flex:none; font-size:16px; color:var(--pf-accent) }
 .activity p { color:var(--pf-text) }
 
-.opening-feature,.setting-row,.catalog-app,.readonly-list a {
+.opening-feature,.setting-row,.catalog-app,.category-list a {
   display:flex;
   align-items:center;
   justify-content:space-between;
@@ -209,11 +209,11 @@ button.icon { --shape:polygon(0 0,82% 0,100% 18%,100% 100%,0 100%); width:44px; 
 .opening-feature { --fill:var(--pf-active) }
 .opening-feature .primary { flex-shrink:0; min-height:48px }
 .opening-feature h2 { font-size:30px }
-.readonly-catalog-panel { --fill:var(--pf-raised); --pf-border-width-strong:1.5px }
-.readonly-catalog-panel h2 { font-size:17px }
-.readonly-catalog-panel p { margin:6px 0 12px; font-size:14px }
-.readonly-list { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px }
-.readonly-list a {
+.category-catalog-panel { --fill:var(--pf-raised); --pf-border-width-strong:1.5px }
+.category-catalog-panel h2 { font-size:17px }
+.category-catalog-panel p { margin:6px 0 12px; font-size:14px }
+.category-list { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px }
+.category-list a {
   flex-direction:column;
   align-items:flex-start;
   gap:4px;
@@ -222,17 +222,23 @@ button.icon { --shape:polygon(0 0,82% 0,100% 18%,100% 100%,0 100%); width:44px; 
   border:1px solid var(--pf-line);
   font-weight:700;
 }
-.readonly-list span { font-size:13px; font-weight:500; color:var(--pf-muted) }
-.readonly-list a:hover { background:var(--pf-active); color:var(--pf-primary) }
+.category-list span { font-size:13px; font-weight:500; color:var(--pf-muted) }
+.category-list a:hover { background:var(--pf-active); color:var(--pf-primary) }
 .actions { display:flex; gap:10px; flex-wrap:wrap }
 .feedback:empty { display:none }
 .feedback { color:var(--pf-accent); font-weight:600 }
 .feedback[data-error=true] { color:var(--pf-danger) }
 .category-head .ghost { margin-left:-12px }
 #category-eyebrow { background:var(--pf-accent); font-size:13px }
-[data-readonly=true] #category-eyebrow { background:var(--pf-muted) }
+.category-list a[data-active=true] { background:var(--pf-success-soft) }
+.category-list a[data-active=true] span { color:var(--pf-success); font-weight:700 }
+.category-master { display:flex; align-items:center; gap:20px; justify-content:space-between; --fill:var(--pf-raised) }
+.category-master[data-active=true] { --fill:var(--pf-active) }
+.category-master h2 { font-size:18px }
+.category-master p { margin-top:8px; font-size:14px }
+#category-master-toggle { flex-shrink:0; min-height:46px }
+.catalog-app .badge { max-width:45%; overflow-wrap:anywhere }
 .category-head .title-row { margin:14px 0 8px }
-#category-opening-jump { margin-top:8px }
 #catalog-more { justify-self:center }
 .catalog-app,.setting-row { padding-block:16px }
 .catalog-app:first-child,.setting-row:first-of-type { padding-top:0 }
@@ -279,9 +285,9 @@ dialog p { white-space:pre-line; margin:22px 0 }
 body:has(dialog[open]) main { overflow:hidden }
 
 @media (max-width:1079px) {
-  .readonly-list,.instructions,#settings { grid-template-columns:minmax(0,1fr) }
-  .readonly-list { gap:0 }
-  .readonly-list a { flex-direction:row; align-items:center; padding:8px 4px; min-height:48px; background:none; border:0; border-top:1px solid var(--pf-line) }
+  .category-list,.instructions,#settings { grid-template-columns:minmax(0,1fr) }
+  .category-list { gap:0 }
+  .category-list a { flex-direction:row; align-items:center; padding:8px 4px; min-height:48px; background:none; border:0; border-top:1px solid var(--pf-line) }
 }
 @media (max-width:900px) {
   :root { --pf-gap:14px; --pf-panel-pad:22px }
@@ -292,7 +298,7 @@ body:has(dialog[open]) main { overflow:hidden }
 }
 @media (max-width:780px) {
   .quick-grid { grid-template-columns:minmax(0,1fr) }
-  .opening-feature { flex-direction:column; align-items:stretch }
+  .opening-feature,.category-master { flex-direction:column; align-items:stretch }
   .activity { flex-direction:column; align-items:flex-start }
 }
 @media (max-width:680px) {
@@ -343,7 +349,10 @@ body:has(dialog[open]) main { overflow:hidden }
   .actions { width:100%; flex-direction:column }
   .setting-row { gap:8px }
   .setting-row button { padding-inline:14px; font-size:13px }
+  .category-master { gap:12px }
   .catalog-app { gap:8px }
+  .catalog-app:has(.badge) { flex-direction:column; align-items:flex-start }
+  .catalog-app .badge { max-width:100% }
   .catalog-app button { padding-inline:15px }
   dialog { padding:20px }
   #dialog-confirm { width:100% }
@@ -356,7 +365,7 @@ body:has(dialog[open]) main { overflow:hidden }
   #live-title { font-size:21px }
   .setting-row { align-items:flex-start; flex-direction:column }
   .category-head h1 { font-size:25px }
-  .readonly-catalog-panel h2 { font-size:15px }
+  .category-catalog-panel h2 { font-size:15px }
 }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after { transition:none!important; animation:none!important; scroll-behavior:auto!important }

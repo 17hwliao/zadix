@@ -22,9 +22,9 @@ import li.songe.zadixsource.data.StartupProfile;
 
 final class RuleCatalog {
     static final String OPENING = "opening";
-    private static final Set<String> CATEGORIES = Set.of(OPENING, "fullscreen", "partial", "inline", "mixed", "other");
+    private static final Set<String> CATEGORIES = LiveRuntime.ALL_CATEGORIES;
     private static final int PAGE_SIZE = 60;
-    private record Row(String pkg, String label, boolean available) {}
+    private record Row(String pkg, String label, boolean available, String reason) {}
     private final Context context;
     private final PackageManager packages;
     private final LiveRuntime runtime;
@@ -48,6 +48,11 @@ final class RuleCatalog {
         packagesChanged.addDataScheme("package");
         context.registerReceiver(new BroadcastReceiver() {
             @Override public void onReceive(Context ignored, Intent intent) {
+                if (Intent.ACTION_PACKAGE_REMOVED.equals(intent.getAction())
+                        && !intent.getBooleanExtra(Intent.EXTRA_REPLACING, false) && intent.getData() != null) {
+                    String pkg = intent.getData().getSchemeSpecificPart();
+                    if (pkg != null) runtime.pruneUninstalledPackage(pkg);
+                }
                 invalidate();
             }
         }, packagesChanged, Context.RECEIVER_NOT_EXPORTED);
@@ -58,6 +63,7 @@ final class RuleCatalog {
             throw new IllegalArgumentException("未知规则分类");
         }
         List<Row> matches = cachedRows.computeIfAbsent(category, this::buildRows);
+        LiveRuntime.PolicySnapshot policy = runtime.policy();
         var rows = new ArrayList<Bundle>();
         int end = Math.min(matches.size(), offset + PAGE_SIZE);
         for (Row row : matches.subList(Math.min(offset, matches.size()), end)) {
@@ -65,10 +71,17 @@ final class RuleCatalog {
             item.putString("packageName", row.pkg());
             item.putString("label", row.label());
             item.putBoolean("available", row.available());
-            item.putBoolean("enabled", row.available() && runtime.allowsOpening(row.pkg()));
+            boolean selected = policy.selected(category, row.pkg());
+            item.putBoolean("enabled", selected);
+            item.putBoolean("effective", policy.on(category) && row.available() && selected);
+            item.putString("reason", row.reason());
             rows.add(item);
         }
         var result = new Bundle();
+        result.putString("category", category);
+        result.putBoolean("categoryOn", policy.on(category));
+        result.putInt("selectedCount", policy.count(category));
+        result.putLong("policyRev", policy.rev());
         result.putParcelableArrayList("apps", rows);
         result.putInt("next", end < matches.size() ? end : -1);
         return result;
@@ -82,7 +95,8 @@ final class RuleCatalog {
         var profile = profile();
         Map<String, Set<String>> appCategories = profile == null ? Map.of() : profile.getAppCategories();
         boolean opening = OPENING.equals(category);
-        String home = opening ? homePackage() : "";
+        if (!opening && profile == null) return List.of();
+        String home = homePackage();
         var matches = new ArrayList<Row>();
         for (PackageInfo info : visiblePackages(appCategories, category)) {
             if (info.packageName.equals(context.getPackageName())) continue;
@@ -94,15 +108,17 @@ final class RuleCatalog {
                 boolean builtInApp = builtIn.packages().contains(info.packageName)
                         || QqMiniAppSplash.PACKAGE.equals(info.packageName);
                 if (!listed && !builtInApp && profile == null) continue;
-                available = supports(info, application, profile, home);
+                available = supports(info, application, profile, home, category);
                 if (!listed && !builtInApp && !available) continue;
-            } else if (!listed) {
-                continue;
+            } else {
+                if (!listed) continue;
+                available = supports(info, application, profile, home, category);
             }
             String label = application.loadLabel(packages).toString().strip();
             if (label.isEmpty()) label = info.packageName;
             if (label.length() > 120) label = label.substring(0, 120);
-            matches.add(new Row(info.packageName, label, available));
+            matches.add(new Row(info.packageName, label, available,
+                    available ? "" : opening ? "无可用规则" : "暂不支持此版本或规则动作"));
         }
         var collator = Collator.getInstance();
         matches.sort(Comparator.comparing(Row::label, collator).thenComparing(Row::pkg));
@@ -144,11 +160,14 @@ final class RuleCatalog {
         }
     }
 
-    boolean supportsOpening(String pkg) {
+    boolean supportsOpening(String pkg) { return supportsCategory(OPENING, pkg); }
+
+    boolean supportsCategory(String category, String pkg) {
+        if (category == null || !CATEGORIES.contains(category)) return false;
         if (pkg == null || pkg.length() > 255 || pkg.equals(context.getPackageName())) return false;
         try {
             var info = packages.getPackageInfo(pkg, 0);
-            return supports(info, applicationInfo(info), profile(), homePackage());
+            return supports(info, applicationInfo(info), profile(), homePackage(), category);
         } catch (PackageManager.NameNotFoundException missing) {
             return false;
         }
@@ -166,14 +185,16 @@ final class RuleCatalog {
         return home == null || home.activityInfo == null ? "" : home.activityInfo.packageName;
     }
 
-    private boolean supports(PackageInfo info, ApplicationInfo application, StartupProfile profile, String home) {
+    private boolean supports(PackageInfo info, ApplicationInfo application, StartupProfile profile, String home, String category) {
         if (application == null || !application.enabled) return false;
         String pkg = info.packageName;
         long version = info.getLongVersionCode();
-        if (QqMiniAppSplash.supports(pkg, version)) return true;
-        if (!(profile != null && NetdiskSplash.PACKAGE.equals(pkg)) && builtIn.supports(pkg, version)) return true;
+        if (OPENING.equals(category)) {
+            if (QqMiniAppSplash.supports(pkg, version)) return true;
+            if (!(profile != null && NetdiskSplash.PACKAGE.equals(pkg)) && builtIn.supports(pkg, version)) return true;
+        }
         if (profile == null || !LiveAccessibility.sourceAllowed(context.getPackageName(), pkg)) return false;
         boolean system = (application.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
-        return profile.supportsOpening(new AppInfo(pkg, version, info.versionName, system, pkg.equals(home)));
+        return profile.supportsCategory(new AppInfo(pkg, version, info.versionName, system, pkg.equals(home)), category);
     }
 }

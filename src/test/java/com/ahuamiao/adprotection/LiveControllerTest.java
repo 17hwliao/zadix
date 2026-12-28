@@ -9,6 +9,28 @@ public final class LiveControllerTest {
     private final AtomicInteger queries = new AtomicInteger();
     private final AtomicInteger clicks = new AtomicInteger();
 
+    @Test public void nonOpeningCoalescesBurstsWithoutPostponingTheTrailingEvent() {
+        assertEquals(0L, LiveController.nonOpeningScheduleDelay(100, 0, 0));
+        assertEquals(450L, LiveController.nonOpeningScheduleDelay(1000, 1000, 0));
+        assertEquals(350L, LiveController.nonOpeningScheduleDelay(1100, 1000, 200));
+        assertEquals(1L, LiveController.nonOpeningScheduleDelay(1449, 1000, 0));
+        assertEquals(0L, LiveController.nonOpeningScheduleDelay(1450, 1000, 0));
+        assertEquals(600L, LiveController.nonOpeningScheduleDelay(1200, 1000, 600));
+    }
+
+    @Test public void nonOpeningRetriesOnlyOneMissingRootWithinABoundedWake() {
+        assertEquals(LiveController.PollAction.CONTINUE_WAKE,
+                LiveController.nextNonOpeningPoll(LiveController.RootState.PRESENT, 3, false));
+        assertEquals(LiveController.PollAction.RESET_SOURCE,
+                LiveController.nextNonOpeningPoll(LiveController.RootState.OTHER_APP, 0, true));
+        assertEquals(LiveController.PollAction.PAUSE_POLLING,
+                LiveController.nextNonOpeningPoll(LiveController.RootState.UNAVAILABLE, 1, false));
+        assertEquals(LiveController.PollAction.CONTINUE_WAKE,
+                LiveController.nextNonOpeningPoll(LiveController.RootState.UNAVAILABLE, 1, true));
+        assertEquals(LiveController.PollAction.PAUSE_POLLING,
+                LiveController.nextNonOpeningPoll(LiveController.RootState.UNAVAILABLE, 2, true));
+    }
+
     private long start() {
         gate.permission(true);
         long connection = gate.connect(true);

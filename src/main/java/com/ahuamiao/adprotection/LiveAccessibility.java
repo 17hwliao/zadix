@@ -58,8 +58,9 @@ public final class LiveAccessibility extends AccessibilityService {
     private AppInfo cachedSourceApp;
     private long sourceEnteredAt = -1;
     private long sourceScanAt = -1;
-    private long lastSourceScanAt;
-    private int sourceMissingRoots;
+    private long openingDueAt = -1, nonOpeningDueAt = -1;
+    private long lastOpeningScanAt, lastNonOpeningScanAt;
+    private int openingMissingRoots, nonOpeningMissingRoots;
     private Window sourceWindow;
     private LiveRuntime runtime;
     private LiveRules rules;
@@ -218,14 +219,14 @@ public final class LiveAccessibility extends AccessibilityService {
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && windowId >= 0 && !pkg.isEmpty()) {
             String activity = event.getClassName() == null ? "" : event.getClassName().toString();
             if (QqMiniAppSplash.ownsWindow(pkg, activity)) {
+                sourceSession.clearPreKeyChain();
                 sourceWindow = null;
                 cancelSourceScan();
                 return;
             }
             if (!isActivity(pkg, activity)) {
-                if (sourceWindow != null && pkg.equals(sourceWindow.packageName()) && sourceSession.opening()) {
-                    scheduleSourceScan(0);
-                }
+                if (sourceWindow != null && pkg.equals(sourceWindow.packageName())) scheduleSourceEvent();
+                else if (sourceSession.hasActiveNonOpening()) sourceSession.clearPreKeyChain();
                 return;
             }
             if (!pkg.equals(sourceForeground)) {
@@ -236,12 +237,13 @@ public final class LiveAccessibility extends AccessibilityService {
             var window = new Window(pkg, activity, windowId);
             sourceWindow = null;
             cancelSourceScan();
-            if (!sourceAllowed(getPackageName(), pkg) || !runtime.allowsOpening(pkg)) return;
+            Set<String> activeCategories = runtime.effectiveCategoriesForApp(pkg);
+            if (!sourceAllowed(getPackageName(), pkg) || activeCategories.isEmpty()) return;
             AppInfo app = sourceAppInfo(pkg);
             if (app == null) return;
-            sourceSession.foreground(profile.profile(), app, activity, sourceEnteredAt);
+            sourceSession.foreground(profile.profile(), app, activity, sourceEnteredAt, activeCategories);
             sourceWindow = window;
-            sourceMissingRoots = 0;
+            openingMissingRoots = nonOpeningMissingRoots = 0;
             if (BuildConfig.DEBUG) {
                 Log.i("ZadixDiag", "adopt " + pkg + "/" + activity + " active=" + sourceSession.getActiveRules().size()
                         + " opening=" + sourceSession.opening());
@@ -249,15 +251,18 @@ public final class LiveAccessibility extends AccessibilityService {
         } else if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
             if (sourceWindow != null && sourceWindow.id() == windowId &&
                     (event.getWindowChanges() & AccessibilityEvent.WINDOWS_CHANGE_REMOVED) != 0) {
-                scheduleSourceScan(0);
+                scheduleSourceEvent();
                 return;
             }
         } else if (sourceWindow == null || !pkg.equals(sourceWindow.packageName())) {
             return;
         }
-        if (sourceWindow != null && !sourceSession.getActiveRules().isEmpty() && sourceSession.opening()) {
-            scheduleSourceScan(0);
-        }
+        if (sourceWindow != null) scheduleSourceEvent();
+    }
+
+    private void scheduleSourceEvent() {
+        if (sourceSession.opening()) scheduleOpeningScan(0);
+        if (sourceSession.hasActiveNonOpening()) scheduleNonOpeningScan(0);
     }
 
     private boolean isActivity(String pkg, String name) {
@@ -291,8 +296,18 @@ public final class LiveAccessibility extends AccessibilityService {
 
     private void scanSourceWindow() {
         sourceScanAt = -1;
-        if (!sourceSession.opening()) return;
-        lastSourceScanAt = SystemClock.uptimeMillis();
+        long now = SystemClock.uptimeMillis();
+        boolean openingDue = openingDueAt >= 0 && now >= openingDueAt;
+        boolean otherDue = nonOpeningDueAt >= 0 && now >= nonOpeningDueAt;
+        if (openingDue) openingDueAt = -1;
+        if (otherDue) nonOpeningDueAt = -1;
+        armSourceScan();
+        boolean runOpening = openingDue && sourceSession.opening();
+        boolean runNonOpening = otherDue && sourceSession.hasActiveNonOpening();
+        if (!runOpening && !runNonOpening) return;
+        if (runOpening) lastOpeningScanAt = now;
+        if (runNonOpening) lastNonOpeningScanAt = now;
+        long scanPolicyRev = runtime.policy().rev();
         Window window = sourceWindow;
         var work = runtime.gate.work(connection);
         if (BuildConfig.DEBUG) {
@@ -300,8 +315,11 @@ public final class LiveAccessibility extends AccessibilityService {
                     + " work=" + (work != null) + " active=" + sourceSession.getActiveRules().size()
                     + " opening=" + sourceSession.opening());
         }
-        if (window == null || work == null || !runtime.allowsOpening(window.packageName())
-                || sourceProfile != StartupSourceStore.current() || locked()) return;
+        if (window == null || work == null || sourceProfile != StartupSourceStore.current() || locked()) {
+            sourceSession.clearPreKeyChain();
+            cancelSourceScan();
+            return;
+        }
         var observedRoot = new LiveController.RootState[]{LiveController.RootState.UNAVAILABLE};
         try {
             List<RuleSession.Match> matches = runtime.gate.query(work, () -> {
@@ -310,36 +328,41 @@ public final class LiveAccessibility extends AccessibilityService {
                 if (BuildConfig.DEBUG) {
                     Log.i("ZadixDiag", "query root=" + (probe.node() != null) + " state=" + probe.state());
                 }
-                return probe.node() == null ? List.<RuleSession.Match>of() : sourceSession.queryAll(probe.node());
+                return probe.node() == null ? List.<RuleSession.Match>of() : sourceSession.queryCategoryTracks(probe.node(), runOpening, runNonOpening);
             });
-            if (observedRoot[0] != LiveController.RootState.PRESENT) {
-                var action = LiveController.nextSourcePoll(observedRoot[0], ++sourceMissingRoots,
-                        sourceSession.opening());
-                if (action == LiveController.PollAction.RESET_SOURCE) {
-                    if (BuildConfig.DEBUG) Log.i("ZadixDiag", "poll-reset other-app");
-                    resetSource();
-                    return;
-                }
-                if (action == LiveController.PollAction.PAUSE_POLLING) {
-                    if (BuildConfig.DEBUG) Log.i("ZadixDiag", "poll-pause root-unavailable");
-                    return;
-                }
-            } else {
-                sourceMissingRoots = 0;
+            if (observedRoot[0] == LiveController.RootState.OTHER_APP) {
+                resetSource();
+                return;
             }
+            if (observedRoot[0] == LiveController.RootState.UNAVAILABLE) {
+                if (runOpening && LiveController.nextSourcePoll(observedRoot[0], ++openingMissingRoots,
+                        sourceSession.opening()) == LiveController.PollAction.CONTINUE_WAKE) {
+                    long wake = sourceSession.nextOpeningWake();
+                    if (wake >= 0) scheduleOpeningScan(wake);
+                }
+                if (runNonOpening) {
+                    long wake = sourceSession.nextNonOpeningWake();
+                    if (LiveController.nextNonOpeningPoll(observedRoot[0], ++nonOpeningMissingRoots,
+                            wake >= 0) == LiveController.PollAction.CONTINUE_WAKE) scheduleNonOpeningScan(wake);
+                }
+                return;
+            }
+            if (runOpening) openingMissingRoots = 0;
+            if (runNonOpening) nonOpeningMissingRoots = 0;
             if (BuildConfig.DEBUG) {
                 Log.i("ZadixDiag", "matches=" + (matches == null ? "null" : matches.size()));
             }
             if (matches != null) for (RuleSession.Match match : matches) {
                 if (BuildConfig.DEBUG) Log.i("ZadixDiag", "submit-begin " + match.id());
                 boolean submitted = runtime.gate.submit(work, () -> {
-                    if (!runtime.allowsOpening(window.packageName()) || sourceProfile != StartupSourceStore.current()
+                    if (runtime.policy().rev() != scanPolicyRev || sourceProfile != StartupSourceStore.current()
+                            || (match.isOpening() && !runtime.allowsOpening(window.packageName()))
                             || !window.equals(sourceWindow) || locked()) {
                         return false;
                     }
                     var root = sourceRoot(window);
                     if (root == null) return false;
-                    boolean observedNetdiskAd = isNetdiskConfirmationWindow(window)
+                    boolean observedNetdiskAd = match.isOpening() && isNetdiskConfirmationWindow(window)
                             && visibleNetdiskAd(window, root);
                     boolean accepted = sourceSession.submit(match, this, root);
                     if (accepted) {
@@ -351,17 +374,26 @@ public final class LiveAccessibility extends AccessibilityService {
                 });
                 if (BuildConfig.DEBUG) Log.i("ZadixDiag", "submit-result=" + submitted);
                 if (submitted) {
-                    scheduleSourceScan(220);
+                    if (match.isOpening()) scheduleOpeningScan(220);
+                    else if (sourceSession.hasActivePreKeyChain()) scheduleNonOpeningScan(220);
                     break;
                 }
             }
         } catch (RuntimeException error) {
-            Log.w("StartupSource", "开屏规则执行中断", error);
+            Log.w("StartupSource", "资料包规则执行中断", error);
+            sourceSession.clearPreKeyChain();
+            cancelSourceScan();
             sourceWindow = null;
             return;
         }
-        long wake = sourceSession.nextWake();
-        if (wake >= 0) scheduleSourceScan(wake);
+        if (runOpening) {
+            long wake = sourceSession.nextOpeningWake();
+            if (wake >= 0) scheduleOpeningScan(wake);
+        }
+        if (runNonOpening) {
+            long wake = sourceSession.nextNonOpeningWake();
+            if (wake >= 0) scheduleNonOpeningScan(wake);
+        }
     }
 
     private record SourceRoot(LiveController.RootState state, AccessibilityNodeInfo node) {}
@@ -391,7 +423,7 @@ public final class LiveAccessibility extends AccessibilityService {
         sourceForeground = null;
         cachedSourceApp = null;
         sourceEnteredAt = -1;
-        sourceMissingRoots = 0;
+        openingMissingRoots = nonOpeningMissingRoots = 0;
         sourceSession.clear();
     }
 
@@ -418,20 +450,60 @@ public final class LiveAccessibility extends AccessibilityService {
     }
 
     private void cancelSourceScan() {
-        main.removeCallbacks(scanSource);
-        sourceScanAt = -1;
+        openingDueAt = nonOpeningDueAt = -1;
+        armSourceScan();
     }
 
-    private void scheduleSourceScan(long delay) {
+    private void scheduleOpeningScan(long delay) {
+        if (!sourceSession.opening()) return;
         long now = SystemClock.uptimeMillis();
-        long minInterval = sourceSession.opening() ? 180 : 400;
-        if (delay < minInterval && lastSourceScanAt > 0 && now - lastSourceScanAt < minInterval) {
-            delay = minInterval - (now - lastSourceScanAt);
+        long minDeadline = lastOpeningScanAt > 0 ? lastOpeningScanAt + 180 : now;
+        long deadline = Math.max(now + Math.max(0L, delay), minDeadline);
+        if (openingDueAt < 0 || deadline < openingDueAt) openingDueAt = deadline;
+        armSourceScan();
+    }
+
+    private void scheduleNonOpeningScan(long delay) {
+        long now = SystemClock.uptimeMillis();
+        long wait = sourceSession.hasActivePreKeyChain()
+                ? Math.max(Math.max(0L, delay), lastNonOpeningScanAt > 0 ? lastNonOpeningScanAt + 150 - now : 0L)
+                : LiveController.nonOpeningScheduleDelay(now, lastNonOpeningScanAt, delay);
+        long deadline = now + wait;
+        if (nonOpeningDueAt < 0 || deadline < nonOpeningDueAt) nonOpeningDueAt = deadline;
+        armSourceScan();
+    }
+
+    // A wake for one track must never accelerate or cancel the other track.
+    private void armSourceScan() {
+        long deadline = openingDueAt < 0 || nonOpeningDueAt < 0
+                ? Math.max(openingDueAt, nonOpeningDueAt) : Math.min(openingDueAt, nonOpeningDueAt);
+        if (sourceScanAt == deadline) return;
+        main.removeCallbacks(scanSource);
+        sourceScanAt = deadline >= 0 && main.postAtTime(scanSource, deadline) ? deadline : -1;
+    }
+
+    void policyChanged(String pkg) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(() -> policyChanged(pkg));
+            return;
         }
-        long deadline = now + delay;
-        if (sourceScanAt >= 0 && sourceScanAt <= deadline) return;
-        cancelSourceScan();
-        if (main.postAtTime(scanSource, deadline)) sourceScanAt = deadline;
+        if (pkg != null && !pkg.equals(sourceForeground)) return;
+        if (sourceWindow == null || sourceProfile == null || cachedSourceApp == null) return;
+        var categories = runtime.effectiveCategoriesForApp(sourceWindow.packageName());
+        if (categories.isEmpty()) {
+            resetSource();
+            return;
+        }
+        boolean hadOpening = sourceSession.opening();
+        sourceSession.clearPreKeyChain();
+        sourceSession.foreground(sourceProfile.profile(), cachedSourceApp, sourceWindow.activity(),
+                sourceEnteredAt, categories);
+        nonOpeningDueAt = -1;
+        nonOpeningMissingRoots = 0;
+        if (!sourceSession.opening()) openingDueAt = -1;
+        else if (!hadOpening) scheduleOpeningScan(0);
+        if (sourceSession.hasActiveNonOpening()) scheduleNonOpeningScan(0);
+        armSourceScan();
     }
 
     private boolean sourceOwns(Window window) {
@@ -454,9 +526,7 @@ public final class LiveAccessibility extends AccessibilityService {
             clearNetdiskOpening();
             clearQqOpening();
         }
-        if (pkg.equals(sourceForeground)) {
-            resetSource();
-        }
+        policyChanged(pkg);
         seedSourceForeground();
     }
 

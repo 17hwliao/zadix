@@ -129,6 +129,19 @@ final class LiveController {
     enum RootState { PRESENT, OTHER_APP, UNAVAILABLE }
     enum PollAction { CONTINUE_WAKE, PAUSE_POLLING, RESET_SOURCE }
 
+    static final long NON_OPENING_MIN_INTERVAL_MS = 450L;
+
+    static long nonOpeningScheduleDelay(long now, long lastScanAt, long requestedDelay) {
+        long remaining = lastScanAt > 0 ? NON_OPENING_MIN_INTERVAL_MS - (now - lastScanAt) : 0L;
+        return Math.max(Math.max(0L, requestedDelay), remaining);
+    }
+
+    static PollAction nextNonOpeningPoll(RootState state, int consecutiveMissing, boolean hasBoundedWake) {
+        if (state == RootState.PRESENT) return PollAction.CONTINUE_WAKE;
+        if (state == RootState.OTHER_APP) return PollAction.RESET_SOURCE;
+        return hasBoundedWake && consecutiveMissing <= 1 ? PollAction.CONTINUE_WAKE : PollAction.PAUSE_POLLING;
+    }
+
     static PollAction nextSourcePoll(RootState state, int consecutiveMissing, boolean opening) {
         if (state == RootState.PRESENT) return PollAction.CONTINUE_WAKE;
         if (state == RootState.OTHER_APP) return PollAction.RESET_SOURCE;

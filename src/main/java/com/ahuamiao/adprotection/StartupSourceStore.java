@@ -67,7 +67,7 @@ final class StartupSourceStore {
         return RuleShareProvider.stage(context, archive);
     }
 
-    static synchronized Snapshot install(Context context, Uri uri) throws IOException {
+    static synchronized Snapshot install(Context context, Uri uri, Runnable beforePublish) throws IOException {
         if (uri == null) throw new IOException("请选择一个 .zadixsource 资料包");
         byte[] data;
         try (var stream = context.getContentResolver().openInputStream(uri)) {
@@ -85,6 +85,8 @@ final class StartupSourceStore {
             file.failWrite(stream);
             throw error;
         }
+        // New archive is committed; clear prior non-opening grants before exposing the new snapshot.
+        beforePublish.run();
         archive = source.archive();
         current = parsed;
         return parsed;

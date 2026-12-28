@@ -13,7 +13,7 @@ body:
     id: version
     attributes:
       label: 版本号 / Commit
-      placeholder: "例如：v1.1.0 或最新 main 分支 commit"
+      placeholder: "例如：v1.2.0 或最新 main 分支 commit"
     validations:
       required: true
 
@@ -23,9 +23,10 @@ body:
       label: 涉及模块 / 使用场景
       options:
         - 开屏广告跳过与规则匹配
+        - 其余五类广告分类与白名单控制
         - Zadix 快捷磁贴与快速启动
         - .zadixsource 资料包导入/导出
-        - 应用界面与交互体验
+        - 应用界面、图标与交互体验
         - 文档、构建与发版
     validations:
       required: true
@@ -34,7 +35,7 @@ body:
     id: env
     attributes:
       label: 运行环境
-      placeholder: "例如：OnePlus Ace 5 Pro / ColorOS 16 / Android 16 / Zadix v1.1.0 Build 34"
+      placeholder: "例如：OnePlus Ace 5 Pro / ColorOS 16 / Android 16 / Zadix v1.2.0 Build 35"
     validations:
       required: true
 
